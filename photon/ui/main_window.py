@@ -41,6 +41,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from photon.core.coordinates import parse_radec, snap_radius, star_at
 from photon.core.fits_loader import read_observation_times
 from photon.core.session import PhotonSession
 from photon.core.settings_manager import get_settings_manager
@@ -54,6 +55,7 @@ from photon.core.tracking import (
 from photon.ui.background_widget import BackgroundWidget
 from photon.ui.bottom_bar import BottomBarWidget
 from photon.ui.cockpit_pane import CockpitPane
+from photon.ui.coordinate_dialog import PIXEL, RADEC, CoordinateDialog
 from photon.ui.fits_canvas import FitsCanvas
 from photon.ui.inspector_panel import InspectorPanel
 from photon.ui.light_curve_panel import LightCurvePanel
@@ -67,6 +69,7 @@ from photon.workers.alignment_worker import AlignmentWorker
 from photon.workers.comparison_worker import ComparisonWorker
 from photon.workers.fits_worker import FitsLoaderWorker
 from photon.workers.photometry_worker import PhotometryWorker
+from photon.workers.resolve_worker import ResolveNameWorker
 from photon.workers.star_detection_worker import StarDetectionWorker
 
 logger = logging.getLogger(__name__)
@@ -326,6 +329,8 @@ class MainWindow(QMainWindow):
         self._phot_panel = PhotometryPanel()
 
         self._settings_window: object | None = None
+        self._coordinate_dialog = CoordinateDialog(self)
+        self._coordinate_dialog.submitted.connect(self._on_coordinates_submitted)
 
     def _build_layout(self) -> None:
         bg = BackgroundWidget()
@@ -491,6 +496,7 @@ class MainWindow(QMainWindow):
         self._star_table.add_comparison_clicked.connect(
             lambda: self._set_picking("select_comparison")
         )
+        self._star_table.coordinates_clicked.connect(self._open_coordinates)
         self._star_table.auto_select_clicked.connect(self._auto_select_comparisons)
         self._star_table.run_photometry_clicked.connect(self._run_photometry)
         self._star_table.target_clear_requested.connect(self._on_target_cleared)
@@ -829,15 +835,19 @@ class MainWindow(QMainWindow):
         mode = self._canvas._interaction_mode
         if mode not in ("select_target", "select_comparison"):
             return
+        located = self._locate_click(x, y, self._current_frame)
+        if located is not None and self._apply_pick(located, mode):
+            self._set_picking("none")
+        # Otherwise stay in picking mode so another click can be tried.
+
+    def _apply_pick(self, located: tuple[float, float], mode: str) -> bool:
+        """Record a star found on the current frame as target or comparison."""
         index = self._current_frame
         if not self._selection():
             self.session.reference_frame = index
-
-        located = self._locate_click(x, y, index)
-        picked = None if located is None else self._to_reference(located, index)
+        picked = self._to_reference(located, index)
         if picked is None:
-            return  # stay in picking mode so another click can be tried
-        self._set_picking("none")
+            return False
 
         if mode == "select_target":
             self.session.target_xy = picked
@@ -855,6 +865,117 @@ class MainWindow(QMainWindow):
         self._refresh_overlays()
         self._show_cutout(picked, "Target" if mode == "select_target" else "Comparison")
         self._warn_if_saturated(picked)
+        return True
+
+    # ------------------------------------------------------------------
+    # Selection by coordinates
+    # ------------------------------------------------------------------
+
+    def _open_coordinates(self) -> None:
+        if self.session.image_stack is None:
+            self._bottom.set_status("Load images before selecting a star.")
+            return
+        self._set_picking("none")
+        self._coordinate_dialog.message.clear()
+        self._coordinate_dialog.show()
+        self._coordinate_dialog.raise_()
+
+    def _report_coordinates(self, message: str) -> None:
+        """Show a problem in the dialog and in the status bar."""
+        self._coordinate_dialog.message.setText(message)
+        logger.warning(message)
+
+    def _on_coordinates_submitted(
+        self, kind: str, first: str, second: str, mode: str
+    ) -> None:
+        if self.session.image_stack is None:
+            return
+        if kind == PIXEL:
+            try:
+                xy = (float(first), float(second))
+            except ValueError:
+                self._report_coordinates("Pixel X and Y must both be numbers.")
+                return
+            self._select_at_pixel(xy, mode)
+            return
+
+        if self.session.wcs is None:
+            self._report_coordinates(
+                "RA/Dec and object names need a plate solution. Click Solve Field first."
+            )
+            return
+        if kind == RADEC:
+            try:
+                position = parse_radec(first, second)
+            except ValueError as exc:
+                self._report_coordinates(str(exc))
+                return
+            self._select_at_sky(position, mode)
+            return
+
+        worker = ResolveNameWorker(first)
+        generation = self._load_generation
+        worker.signals.result.connect(
+            lambda result: self._on_name_resolved(generation, mode, result)
+        )
+        worker.signals.error.connect(self._on_name_failed)
+        self._coordinate_dialog.set_busy(True)
+        QThreadPool.globalInstance().start(worker)
+
+    def _on_name_resolved(self, generation: int, mode: str, result: object) -> None:
+        self._coordinate_dialog.set_busy(False)
+        if generation != self._load_generation or self.session.wcs is None:
+            return
+        position, label = result  # type: ignore[misc]
+        self._coordinate_dialog.message.clear()
+        self._bottom.set_status(f"SIMBAD: {label}")
+        self._select_at_sky(position, mode)
+
+    def _on_name_failed(self, tb: str) -> None:
+        self._coordinate_dialog.set_busy(False)
+        # The traceback ends with "SomeError: what happened".
+        last = [line for line in tb.strip().splitlines() if "Error:" in line]
+        self._report_coordinates(
+            last[-1].split("Error: ", 1)[1] if last else "The name lookup failed."
+        )
+
+    def _select_at_sky(self, position: object, mode: str) -> None:
+        solved, index = self.session.wcs_frame, self._current_frame
+        try:
+            x, y = self.session.wcs.world_to_pixel(position)
+            xy = (float(x), float(y))
+        except ValueError as exc:
+            self._report_coordinates(f"The plate solution could not place that position: {exc}")
+            return
+        if index != solved:
+            alignment = self.session.alignment
+            moved = None if alignment is None else alignment.transform([xy], solved, index)
+            if moved is None:
+                self._report_coordinates(
+                    f"Frame {index} is not matched to the solved frame {solved}."
+                )
+                return
+            xy = (float(moved[0][0]), float(moved[0][1]))
+        self._select_at_pixel(xy, mode)
+
+    def _select_at_pixel(self, xy: tuple[float, float], mode: str) -> None:
+        index = self._current_frame
+        image = self.session.image_stack[index]
+        height, width = image.shape
+        if not (0 <= xy[0] <= width - 1 and 0 <= xy[1] <= height - 1):
+            self._report_coordinates(
+                f"({xy[0]:.0f}, {xy[1]:.0f}) is outside the {width}×{height} image."
+            )
+            return
+        fwhm = self._fwhm(index)
+        found = star_at(image, xy, fwhm, self._frame_stars(index))
+        if found is None:
+            self._report_coordinates(
+                f"No star within {snap_radius(fwhm):.0f} px of ({xy[0]:.1f}, {xy[1]:.1f})."
+            )
+            return
+        if self._apply_pick(found, mode):
+            self._coordinate_dialog.accept()
 
     def _set_picking(self, mode: str) -> None:
         if mode != "none" and self.session.image_stack is None:

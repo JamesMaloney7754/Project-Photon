@@ -503,17 +503,8 @@ class FitsCanvas(QWidget):
                 c_dec = float(sky_centre.dec.deg)
                 centre_coord = SkyCoord(c_ra, c_dec, unit=au.deg)
 
-                # Parse SIMBAD RA/Dec strings (sexagesimal) to degrees
-                ra_str  = list(simbad["ra"])
-                dec_str = list(simbad["dec"])
-                try:
-                    sky = SkyCoord(ra_str, dec_str, unit=(au.hourangle, au.deg))
-                    ra_deg  = np.asarray(sky.ra.deg,  dtype=float)
-                    dec_deg = np.asarray(sky.dec.deg, dtype=float)
-                except Exception:
-                    # Fall back: try treating as degrees
-                    ra_deg  = np.asarray([float(r) for r in ra_str],  dtype=float)
-                    dec_deg = np.asarray([float(d) for d in dec_str], dtype=float)
+                ra_deg = np.asarray(simbad["ra"], dtype=float)
+                dec_deg = np.asarray(simbad["dec"], dtype=float)
 
                 sxs, sys_ = _to_pixels(ra_deg, dec_deg)
                 mask = _in_bounds(sxs, sys_)

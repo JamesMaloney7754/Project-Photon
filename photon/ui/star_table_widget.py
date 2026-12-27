@@ -78,6 +78,7 @@ class StarTableWidget(QWidget):
     -------
     select_target_clicked : Signal()
     add_comparison_clicked : Signal()
+    coordinates_clicked : Signal()
     auto_select_clicked : Signal()
     run_photometry_clicked : Signal()
     row_clicked : Signal(str)
@@ -90,6 +91,7 @@ class StarTableWidget(QWidget):
 
     select_target_clicked:       Signal = Signal()
     add_comparison_clicked:      Signal = Signal()
+    coordinates_clicked:         Signal = Signal()
     auto_select_clicked:         Signal = Signal()
     run_photometry_clicked:      Signal = Signal()
     row_clicked:                 Signal = Signal(str)
@@ -132,6 +134,11 @@ class StarTableWidget(QWidget):
         # The window decides the checked state; a click only asks.
         self._select_target_btn.clicked.connect(self.select_target_clicked)
         root.addWidget(self._select_target_btn)
+
+        self._coords_btn = QPushButton("Select by coordinates…")
+        self._coords_btn.setFlat(True)
+        self._coords_btn.clicked.connect(self.coordinates_clicked)
+        root.addWidget(self._coords_btn)
 
         self._cutout = StarCutout()
         root.addWidget(self._cutout)

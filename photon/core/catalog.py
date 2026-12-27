@@ -17,10 +17,13 @@ import concurrent.futures
 import logging
 
 import astropy.units as u
+import numpy as np
 from astropy.coordinates import SkyCoord
 from astropy.table import Table
 
 logger = logging.getLogger(__name__)
+
+_VIZIER_SERVERS = ("vizier.cds.unistra.fr", "vizier.cfa.harvard.edu")
 
 # Default per-query network timeout (seconds)
 _QUERY_TIMEOUT = 30
@@ -56,8 +59,7 @@ def query_simbad(
         from astroquery.simbad import Simbad
 
         simbad = Simbad()
-        simbad.reset_votable_fields()
-        simbad.add_votable_fields("otype", "flux(V)", "sptype")
+        simbad.add_votable_fields("otype", "V")
 
         radius = radius_arcmin * u.arcmin
         result = simbad.query_region(center, radius=radius)
@@ -65,22 +67,18 @@ def query_simbad(
         if result is None or len(result) == 0:
             return _empty_simbad_table()
 
-        # Normalise to standard column names
-        out = Table()
-        out["ra"]   = result["RA"].filled("") if hasattr(result["RA"], "filled") else result["RA"]
-        out["dec"]  = result["DEC"].filled("") if hasattr(result["DEC"], "filled") else result["DEC"]
-        out["name"] = result["MAIN_ID"].filled("") if hasattr(result["MAIN_ID"], "filled") else result["MAIN_ID"]
-        out["type"] = result["OTYPE"].filled("") if hasattr(result["OTYPE"], "filled") else result["OTYPE"]
+        # astroquery >= 0.4.8 returns lower-case columns with RA/Dec in degrees.
+        def _column(name: str, fill: object) -> object:
+            column = result[name]
+            return column.filled(fill) if hasattr(column, "filled") else column
 
-        # V-mag column may be missing or masked
-        if "FLUX_V" in result.colnames:
-            raw_vmag = result["FLUX_V"]
-            if hasattr(raw_vmag, "filled"):
-                raw_vmag = raw_vmag.filled(float("nan"))
-            out["vmag"] = raw_vmag
-        else:
-            import numpy as np
-            out["vmag"] = [float("nan")] * len(result)
+        out = Table()
+        out["ra"] = _column("ra", float("nan"))
+        out["dec"] = _column("dec", float("nan"))
+        out["name"] = _column("main_id", "")
+        out["type"] = _column("otype", "")
+        out["vmag"] = _column("V", float("nan"))
+        out = out[np.isfinite(out["ra"]) & np.isfinite(out["dec"])]
 
         logger.debug("SIMBAD: %d objects within %.1f arcmin", len(out), radius_arcmin)
         return out
@@ -91,10 +89,9 @@ def query_simbad(
 
 
 def _empty_simbad_table() -> Table:
-    import numpy as np
     return Table(
         names=["ra", "dec", "name", "type", "vmag"],
-        dtype=[str, str, str, str, float],
+        dtype=[float, float, str, str, float],
     )
 
 
@@ -182,13 +179,22 @@ def query_vsx(
     try:
         from astroquery.vizier import Vizier
 
-        viz = Vizier(
-            catalog="B/vsx/vsx",
-            columns=["Name", "RAJ2000", "DEJ2000", "Type", "Period", "max"],
-        )
-        viz.ROW_LIMIT = -1  # no row limit
         radius = radius_arcmin * u.arcmin
-        result_list = viz.query_region(center, radius=radius)
+        result_list = None
+        for attempt, server in enumerate(_VIZIER_SERVERS):
+            viz = Vizier(
+                catalog="B/vsx/vsx",
+                columns=["Name", "RAJ2000", "DEJ2000", "Type", "Period", "max"],
+                vizier_server=server,
+            )
+            viz.ROW_LIMIT = -1  # no row limit
+            try:
+                result_list = viz.query_region(center, radius=radius)
+                break
+            except OSError as exc:  # requests errors derive from OSError
+                if attempt + 1 == len(_VIZIER_SERVERS):
+                    raise
+                logger.warning("VizieR at %s failed (%s); trying a mirror.", server, exc)
 
         if not result_list or len(result_list) == 0:
             return _empty_vsx_table()
