@@ -33,6 +33,10 @@ class PhotometryWorker(BaseWorker):
         ``astropy.time.Time`` array for the frames, or ``None``.
     frame_flags : np.ndarray or None
         Boolean exclusion mask, same length as N_frames.
+    alignment : photon.core.tracking.Alignment or None
+        When given, apertures follow the stars from frame to frame.
+    reference_frame : int
+        Frame on which the positions were chosen.
     """
 
     def __init__(
@@ -46,6 +50,8 @@ class PhotometryWorker(BaseWorker):
         annulus_outer: float = 20.0,
         observation_times: Optional[object] = None,
         frame_flags: Optional[np.ndarray] = None,
+        alignment: Optional[object] = None,
+        reference_frame: int = 0,
     ) -> None:
         super().__init__()
         self._image_stack      = image_stack
@@ -56,6 +62,8 @@ class PhotometryWorker(BaseWorker):
         self._annulus_outer    = annulus_outer
         self._observation_times = observation_times
         self._frame_flags      = frame_flags
+        self._alignment        = alignment
+        self._reference_frame  = reference_frame
 
     def execute(self) -> Any:
         """Run photometry and build a light curve.
@@ -69,11 +77,21 @@ class PhotometryWorker(BaseWorker):
             *table* is from :func:`~photon.core.photometry.build_light_curve`.
         """
         from photon.core.photometry import build_light_curve, run_aperture_photometry
+        from photon.core.tracking import track_positions
 
         logger.debug(
             "PhotometryWorker: stack %s, target %s, %d comparisons",
             self._image_stack.shape, self._target_xy, len(self._comparison_xys),
         )
+        positions, reasons = None, None
+        if self._alignment is not None:
+            positions, reasons = track_positions(
+                self._image_stack,
+                self._alignment,
+                [self._target_xy] + list(self._comparison_xys),
+                reference_frame=self._reference_frame,
+                margin=self._annulus_outer,
+            )
         result = run_aperture_photometry(
             self._image_stack,
             self._target_xy,
@@ -81,10 +99,13 @@ class PhotometryWorker(BaseWorker):
             aperture_radius=self._aperture_radius,
             annulus_inner=self._annulus_inner,
             annulus_outer=self._annulus_outer,
+            positions=positions,
+            skip_reasons=reasons,
         )
         table = build_light_curve(
             result["differential_mag"],
             self._observation_times,
             frame_flags=self._frame_flags,
+            frame_reasons=result["frame_reasons"],
         )
         return {"photometry": result, "light_curve": table}

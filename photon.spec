@@ -44,6 +44,8 @@ datas = (
     safe_copy_metadata('matplotlib') +
     safe_copy_metadata('astroquery') +
     safe_copy_metadata('lightkurve') +
+    safe_copy_metadata('astroalign') +
+    safe_copy_metadata('scikit-image') +
     safe_copy_metadata('packaging') +
     safe_copy_metadata('importlib_metadata')
 )
@@ -113,6 +115,9 @@ hiddenimports = [
     'matplotlib.backends.backend_agg',
     # Lightkurve
     'lightkurve',
+    # Star tracking — astroalign imports scikit-image transforms
+    'astroalign',
+    *collect_submodules('skimage.transform'),
     # Encoding / misc
     'encodings.utf_8',
     'encodings.ascii',

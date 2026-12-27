@@ -418,7 +418,9 @@ class FitsCanvas(QWidget):
     # Catalog overlay
     # ------------------------------------------------------------------
 
-    def display_catalog_overlay(self, wcs: Any, catalog_results: dict) -> None:
+    def display_catalog_overlay(
+        self, wcs: Any, catalog_results: dict, pixel_map: Any = None
+    ) -> None:
         """Draw catalog objects on the current image using *wcs* for projection.
 
         Renders three layers:
@@ -436,6 +438,8 @@ class FitsCanvas(QWidget):
         catalog_results : dict
             ``{"simbad": Table, "gaia": Table, "vsx": Table}`` as returned by
             :func:`~photon.core.catalog.query_all_catalogs`.
+        pixel_map : callable or None
+            Maps ``(n, 2)`` pixels of the solved frame onto the displayed frame.
         """
         import numpy as np
 
@@ -450,6 +454,9 @@ class FitsCanvas(QWidget):
             import astropy.units as au
             coords = SkyCoord(ra=ra_arr, dec=dec_arr, unit=(au.deg, au.deg))
             xs, ys = wcs.world_to_pixel(coords)
+            if pixel_map is not None:
+                moved = pixel_map(np.column_stack([xs, ys]))
+                xs, ys = moved[:, 0], moved[:, 1]
             return np.asarray(xs, dtype=float), np.asarray(ys, dtype=float)
 
         # ── Image bounds for visibility check ───────────────────────────────
@@ -600,6 +607,11 @@ class FitsCanvas(QWidget):
             art.set_visible(visible)
         if self._catalog_overlay_artists:
             self._mpl_canvas.draw_idle()
+
+    def clear_catalog_overlay(self) -> None:
+        """Remove catalog markers from the plot."""
+        self._clear_catalog_artists()
+        self._mpl_canvas.draw_idle()
 
     def _clear_catalog_artists(self) -> None:
         for art in self._catalog_overlay_artists:

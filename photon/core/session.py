@@ -63,6 +63,13 @@ class PhotonSession:
     # Full photometry results from run_aperture_photometry
     photometry_result: Optional[dict] = None
 
+    # Frame-to-frame star matching (photon.core.tracking.Alignment)
+    alignment: Optional[object] = None
+    # Frame whose pixel coordinates target_xy and comparison_xys are given in
+    reference_frame: int = 0
+    # Frame that was plate-solved, i.e. the frame ``wcs`` describes
+    wcs_frame: int = 0
+
     # Per-frame exclusion flags (True = bad frame)
     frame_flags: Optional[np.ndarray] = None
 
@@ -86,6 +93,9 @@ class PhotonSession:
         self.comparison_star_rows.clear()
         self.photometry_result = None
         self.frame_flags = None
+        self.alignment = None
+        self.reference_frame = 0
+        self.wcs_frame = 0
 
     @property
     def frame_count(self) -> int:

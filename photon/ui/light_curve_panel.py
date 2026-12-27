@@ -214,7 +214,7 @@ class LightCurvePanel(GlassPanel):
         # Update RMS label
         flags = np.asarray(light_curve["flagged"], dtype=bool)
         mags = np.asarray(light_curve["mag"], dtype=float)
-        good = ~flags
+        good = ~flags & np.isfinite(mags)
         if good.sum() > 1:
             rms = float(np.std(mags[good]))
             self._rms_lbl.setText(f"RMS: {rms:.4f} mag")
@@ -265,7 +265,7 @@ class LightCurvePanel(GlassPanel):
             ax.xaxis.set_major_formatter(DateFormatter("%H:%M"))
         mags    = np.asarray(lc["mag"], dtype=float)
         flags   = np.asarray(lc["flagged"], dtype=bool)
-        good    = ~flags
+        good    = ~flags & np.isfinite(mags)
 
         # Unflagged points
         if good.any():
@@ -326,7 +326,7 @@ class LightCurvePanel(GlassPanel):
             y_range = max(abs(ylim[1] - ylim[0]), 1e-6)
             dx = (times - event.xdata) / x_range
             dy = (mags  - event.ydata) / y_range
-            dist = np.sqrt(dx**2 + dy**2)
+            dist = np.nan_to_num(np.sqrt(dx**2 + dy**2), nan=np.inf)
             idx = int(np.argmin(dist))
             if dist[idx] > 0.05:
                 return
@@ -360,7 +360,7 @@ class LightCurvePanel(GlassPanel):
         y_range = max(abs(ylim[1] - ylim[0]), 1e-6)
         dx = (times - event.xdata) / x_range
         dy = (mags  - event.ydata) / y_range
-        dist = np.sqrt(dx**2 + dy**2)
+        dist = np.nan_to_num(np.sqrt(dx**2 + dy**2), nan=np.inf)
         idx = int(np.argmin(dist))
 
         if dist[idx] > 0.04:

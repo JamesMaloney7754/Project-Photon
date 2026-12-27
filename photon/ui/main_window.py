@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 from pathlib import Path
 
+import numpy as np
 from PySide6.QtCore import (
     Q_ARG,
     QMetaObject,
@@ -45,6 +46,7 @@ from photon.core.fits_loader import read_observation_times
 from photon.core.session import PhotonSession
 from photon.core.settings_manager import get_settings_manager
 from photon.core.star_detector import select_comparison_stars, snap_to_nearest_star
+from photon.core.tracking import recentre
 from photon.ui.background_widget import BackgroundWidget
 from photon.ui.bottom_bar import BottomBarWidget
 from photon.ui.cockpit_pane import CockpitPane
@@ -57,6 +59,7 @@ from photon.ui.pipeline_badge_bar import PipelineBadgeBar
 from photon.ui.session_sidebar import SessionSidebar
 from photon.ui.star_table_widget import StarTableWidget
 from photon.ui.theme import Colors, Typography
+from photon.workers.alignment_worker import AlignmentWorker
 from photon.workers.fits_worker import FitsLoaderWorker
 from photon.workers.photometry_worker import PhotometryWorker
 from photon.workers.star_detection_worker import StarDetectionWorker
@@ -169,6 +172,15 @@ class _StatusBarHandler(logging.Handler):
             pass  # the window has already been destroyed
 
 
+def _first_finite(values: object) -> float | None:
+    """First finite element of *values*, or ``None``."""
+    if values is None:
+        return None
+    array = np.asarray(values, dtype=float).ravel()
+    finite = array[np.isfinite(array)]
+    return float(finite[0]) if finite.size else None
+
+
 # ── Logo widget ────────────────────────────────────────────────────────────────
 
 
@@ -261,6 +273,7 @@ class MainWindow(QMainWindow):
         self._pending_paths: list[Path] = []
         self._current_frame: int = 0
         self._current_step: int = 0
+        self._load_generation: int = 0
 
         self._play_timer = QTimer(self)
         self._play_timer.setInterval(100)
@@ -607,9 +620,18 @@ class MainWindow(QMainWindow):
     def _on_loaded(self, payload: object) -> None:
         stack, headers = payload  # type: ignore[misc]
 
+        # A new sequence starts clean: old selections and results do not apply.
+        self.session.clear()
+        self._load_generation += 1
+        self._star_table.clear_target()
+        self._star_table.clear_comparisons()
+        self._phot_panel.clear_target()
+        self._phot_panel.clear_comparison_stars()
+        self._canvas.clear()
+
         self.session.image_stack = stack
         self.session.headers     = headers
-        self.session.fits_paths  = self._pending_paths
+        self.session.fits_paths  = list(self._pending_paths)
 
         n = stack.shape[0]
         self._current_frame = 0
@@ -628,6 +650,7 @@ class MainWindow(QMainWindow):
         logger.info("Stack loaded: shape %s", stack.shape)
 
         self._dispatch_star_detection(stack[0])
+        self._dispatch_alignment()
 
     def _dispatch_star_detection(self, frame: object) -> None:
         sm = get_settings_manager()
@@ -640,9 +663,48 @@ class MainWindow(QMainWindow):
         worker.signals.error.connect(self._on_star_detection_error)
         QThreadPool.globalInstance().start(worker)
 
+    def _dispatch_alignment(self) -> None:
+        sm = get_settings_manager()
+        worker = AlignmentWorker(
+            self.session.image_stack,
+            fwhm=sm.get("photometry/detection_fwhm"),
+            threshold_sigma=sm.get("photometry/detection_threshold_sigma"),
+        )
+        generation = self._load_generation
+        worker.progress.changed.connect(
+            lambda done, total: self._on_alignment_progress(generation, done, total)
+        )
+        worker.signals.result.connect(
+            lambda result: self._on_aligned(generation, result)
+        )
+        worker.signals.error.connect(
+            lambda tb: logger.error("Frame matching failed. %s", tb)
+        )
+        QThreadPool.globalInstance().start(worker)
+
+    def _on_alignment_progress(self, generation: int, done: int, total: int) -> None:
+        if generation == self._load_generation:
+            self._bottom.set_status(f"Matching stars across frames… {done}/{total}")
+
+    def _on_aligned(self, generation: int, alignment: object) -> None:
+        if generation != self._load_generation:
+            return  # a different sequence has been loaded since
+        self.session.alignment = alignment
+        total = len(alignment.frames)
+        failed = alignment.unmatched()
+        self._refresh_overlays()
+        if failed:
+            shown = ", ".join(str(i) for i in failed[:8]) + ("…" if len(failed) > 8 else "")
+            logger.warning(
+                "%d of %d frames could not be matched and will be skipped (frames %s)",
+                len(failed), total, shown,
+            )
+        else:
+            self._bottom.set_status(f"Matched all {total} frames")
+
     def _on_stars_detected(self, stars: object) -> None:
         self.session.detected_stars = stars
-        self._canvas.display_stars(stars)
+        self._refresh_overlays()
         n_stars = len(stars) if stars is not None else 0
         self._star_table.populate_detected(n_stars)
         self._bottom.set_status(f"Detected {n_stars} stars")
@@ -682,6 +744,77 @@ class MainWindow(QMainWindow):
 
         self._sidebar.set_selected_frame(index)
         self._bottom.set_frame(index)
+        self._refresh_overlays()
+        self._refresh_catalog_overlay()
+
+    # ------------------------------------------------------------------
+    # Overlays that follow the stars
+    # ------------------------------------------------------------------
+
+    def _frame_stars(self, index: int) -> object | None:
+        """Stars detected on *index*, if known yet."""
+        if self.session.alignment is not None:
+            return self.session.alignment.frames[index].stars
+        return self.session.detected_stars if index == 0 else None
+
+    def _selection(self) -> list[tuple[float, float]]:
+        target = [] if self.session.target_xy is None else [self.session.target_xy]
+        return target + list(self.session.comparison_xys)
+
+    def _positions_on_frame(self, index: int) -> list[tuple[float, float]] | None:
+        """Selected positions carried to frame *index*, or ``None`` if unknown."""
+        selection = self._selection()
+        reference = self.session.reference_frame
+        if not selection or index == reference:
+            return selection
+        alignment = self.session.alignment
+        if alignment is None:
+            return None
+        moved = alignment.transform(selection, reference, index)
+        if moved is None:
+            return None
+        result = []
+        for x, y in moved:
+            cx, cy, found = recentre(self.session.image_stack[index], (x, y), alignment.fwhm)
+            close = found and abs(cx - x) + abs(cy - y) <= max(2.0, 1.5 * alignment.fwhm)
+            result.append((cx, cy) if close else (float(x), float(y)))
+        return result
+
+    def _refresh_overlays(self) -> None:
+        if self.session.image_stack is None:
+            return
+        index = self._current_frame
+        positions = self._positions_on_frame(index)
+        if positions is None:
+            alignment = self.session.alignment
+            if alignment is not None:
+                reason = alignment.frames[index].reason or "the reference frame is unmatched"
+                self._bottom.set_status(f"Frame {index} is not matched: {reason}")
+            positions = []
+        has_target = bool(positions) and self.session.target_xy is not None
+        self._canvas.display_stars(
+            self._frame_stars(index),
+            target_xy=positions[0] if has_target else None,
+            comparison_xys=positions[1:] if has_target else positions,
+        )
+
+    def _refresh_catalog_overlay(self) -> None:
+        session = self.session
+        if session.wcs is None or not session.catalog_matches:
+            return
+        index, solved = self._current_frame, session.wcs_frame
+        pixel_map = None
+        if index != solved:
+            alignment = session.alignment
+            if alignment is None or alignment.transform([(0, 0)], solved, index) is None:
+                self._canvas.clear_catalog_overlay()
+                return
+
+            def pixel_map(xy):
+                return alignment.transform(xy, solved, index)
+
+        self._canvas.display_catalog_overlay(session.wcs, session.catalog_matches, pixel_map)
+        self._canvas.toggle_catalog_overlay(self._catalog_toggle_btn.isChecked())
 
     def _prev_frame(self) -> None:
         self._show_frame(self._current_frame - 1)
@@ -709,43 +842,57 @@ class MainWindow(QMainWindow):
     # ------------------------------------------------------------------
 
     def _on_star_clicked(self, x: float, y: float) -> None:
-        mode  = self._canvas._interaction_mode
-        stars = self.session.detected_stars
+        mode = self._canvas._interaction_mode
+        if mode not in ("select_target", "select_comparison"):
+            return
+        index = self._current_frame
+        if not self._selection():
+            self.session.reference_frame = index
+
+        picked = self._to_reference(self._locate_click(x, y, index), index)
+        self._canvas.set_interaction_mode("none")
+        if picked is None:
+            return
 
         if mode == "select_target":
-            row = snap_to_nearest_star(x, y, stars) if stars is not None else None
-            if row is not None and stars is not None:
-                snap_x = float(stars["x_centroid"][row])
-                snap_y = float(stars["y_centroid"][row])
-                self.session.target_xy = (snap_x, snap_y)
-                self.session.target_star_row = row
-            else:
-                self.session.target_xy = (x, y)
-                self.session.target_star_row = None
-
-            self._star_table.set_target(self.session.target_xy)
-            self._phot_panel.set_target(self.session.target_xy)
-            self._canvas.set_target(self.session.target_xy, self.session.comparison_xys)
-            self._canvas.set_interaction_mode("none")
-
-        elif mode == "select_comparison":
-            row = snap_to_nearest_star(x, y, stars) if stars is not None else None
-            if row is not None and stars is not None:
-                snap_x = float(stars["x_centroid"][row])
-                snap_y = float(stars["y_centroid"][row])
-                pos = (snap_x, snap_y)
-            else:
-                pos = (x, y)
-
-            if row not in self.session.comparison_star_rows:
-                self.session.comparison_xys.append(pos)
-                if row is not None:
-                    self.session.comparison_star_rows.append(row)
-
+            self.session.target_xy = picked
+            self._star_table.set_target(picked)
+            self._phot_panel.set_target(picked)
+        else:
+            near = any(
+                abs(picked[0] - cx) + abs(picked[1] - cy) < 3.0
+                for cx, cy in self.session.comparison_xys
+            )
+            if not near:
+                self.session.comparison_xys.append(picked)
             self._star_table.set_comparisons(self.session.comparison_xys)
             self._phot_panel.set_comparisons(self.session.comparison_xys)
-            self._canvas.set_target(self.session.target_xy, self.session.comparison_xys)
-            self._canvas.set_interaction_mode("none")
+        self._refresh_overlays()
+
+    def _locate_click(self, x: float, y: float, index: int) -> tuple[float, float]:
+        """Turn a click on frame *index* into a star position."""
+        stars = self._frame_stars(index)
+        row = snap_to_nearest_star(x, y, stars) if stars is not None else None
+        if row is None:
+            return (x, y)
+        return (float(stars["x_centroid"][row]), float(stars["y_centroid"][row]))
+
+    def _to_reference(
+        self, xy: tuple[float, float], index: int
+    ) -> tuple[float, float] | None:
+        """Express a position picked on frame *index* in reference-frame pixels."""
+        reference = self.session.reference_frame
+        if index == reference:
+            return xy
+        alignment = self.session.alignment
+        moved = None if alignment is None else alignment.transform([xy], index, reference)
+        if moved is None:
+            logger.warning(
+                "Cannot select on frame %d: it is not matched to frame %d yet.",
+                index, reference,
+            )
+            return None
+        return (float(moved[0][0]), float(moved[0][1]))
 
     # ------------------------------------------------------------------
     # Clear handlers
@@ -753,33 +900,18 @@ class MainWindow(QMainWindow):
 
     def _on_target_cleared(self) -> None:
         self.session.target_xy = None
-        self.session.target_star_row = None
         self.session.comparison_xys = []
-        self.session.comparison_star_rows = []
-        if self.session.detected_stars is not None:
-            self._canvas.display_stars(
-                self.session.detected_stars,
-                target_xy=None,
-                comparison_xys=[],
-            )
-        else:
-            self._canvas.clear_star_overlay()
         self._star_table.clear_target()
         self._star_table.clear_comparisons()
         self._phot_panel.clear_target()
         self._phot_panel.clear_comparison_stars()
+        self._refresh_overlays()
 
     def _on_comparisons_cleared(self) -> None:
         self.session.comparison_xys = []
-        self.session.comparison_star_rows = []
-        if self.session.detected_stars is not None:
-            self._canvas.display_stars(
-                self.session.detected_stars,
-                target_xy=self.session.target_xy,
-                comparison_xys=[],
-            )
         self._star_table.clear_comparisons()
         self._phot_panel.clear_comparison_stars()
+        self._refresh_overlays()
 
     def _on_aperture_changed(self, radius: float, inner: float, outer: float) -> None:
         self._canvas.set_aperture_params(radius, inner, outer)
@@ -804,6 +936,7 @@ class MainWindow(QMainWindow):
         self._metrics_pane.set_solving_state(True)
         self._badge_bar.set_stage_active(1)
         self._bottom.set_status("Plate solving…")
+        self.session.wcs_frame = self._current_frame
         # Delegate to the inspector's internal solve slot
         self._inspector._on_solve_clicked()  # type: ignore[attr-defined]
 
@@ -878,9 +1011,7 @@ class MainWindow(QMainWindow):
         )
         logger.info("Catalog results: SIMBAD=%d, Gaia=%d, VSX=%d", n_simbad, n_gaia, n_vsx)
 
-        if self.session.wcs is not None:
-            self._canvas.display_catalog_overlay(self.session.wcs, results)
-            self._canvas.toggle_catalog_overlay(self._catalog_toggle_btn.isChecked())
+        self._refresh_catalog_overlay()
 
         self._update_comparison_catalog_names(results)
 
@@ -893,6 +1024,14 @@ class MainWindow(QMainWindow):
         comp_xys = self.session.comparison_xys
         if wcs is None or not comp_xys:
             return
+        if self.session.reference_frame != self.session.wcs_frame:
+            alignment = self.session.alignment
+            moved = None if alignment is None else alignment.transform(
+                comp_xys, self.session.reference_frame, self.session.wcs_frame
+            )
+            if moved is None:
+                return
+            comp_xys = [(float(x), float(y)) for x, y in moved]
 
         name_map: dict[int, str] = {}
         cat_ra:   list[float] = []
@@ -977,7 +1116,7 @@ class MainWindow(QMainWindow):
         self.session.comparison_xys = xys
         self._star_table.set_comparisons(xys)
         self._phot_panel.set_comparisons(xys)
-        self._canvas.set_target(self.session.target_xy, xys)
+        self._refresh_overlays()
         self._bottom.set_status(f"Auto-selected {len(xys)} comparison stars.")
 
     # ------------------------------------------------------------------
@@ -990,6 +1129,9 @@ class MainWindow(QMainWindow):
             or self.session.target_xy is None
             or not self.session.comparison_xys
         ):
+            return
+        if self.session.alignment is None:
+            self._bottom.set_status("Still matching stars across frames — try again shortly.")
             return
 
         self._star_table.set_running(True)
@@ -1010,6 +1152,8 @@ class MainWindow(QMainWindow):
             annulus_outer=ann_out,
             observation_times=obs_times,
             frame_flags=self.session.frame_flags,
+            alignment=self.session.alignment,
+            reference_frame=self.session.reference_frame,
         )
         worker.signals.result.connect(self._on_phot_worker_done)
         worker.signals.error.connect(self._on_phot_error)
@@ -1051,8 +1195,6 @@ class MainWindow(QMainWindow):
         QMessageBox.warning(self, "Photometry Error", last_line)
 
     def _on_photometry_complete(self, result: dict) -> None:
-        import numpy as np
-
         self.session.photometry_result = result.get("photometry")
         lc = result.get("light_curve")
         self.session.light_curve = lc
@@ -1063,11 +1205,11 @@ class MainWindow(QMainWindow):
             scatter = float(phot.get("scatter", 0.0))
 
             flux_arr = phot.get("target_flux", None)
-            flux_val = float(np.asarray(flux_arr).flat[0]) if flux_arr is not None else None
+            flux_val = _first_finite(flux_arr)
             flux_str = f"{flux_val:.0f}" if flux_val is not None else "—"
 
             mag_arr = phot.get("differential_mag", None)
-            mag_val = float(np.asarray(mag_arr).flat[0]) if mag_arr is not None else None
+            mag_val = _first_finite(mag_arr)
             mag_str = f"{mag_val:.4f}" if mag_val is not None else "—"
 
             scatter_str = f"{scatter:.4f}"
@@ -1087,6 +1229,10 @@ class MainWindow(QMainWindow):
         self._badge_bar.set_stage_complete(2)
         self._badge_bar.set_stage_active(3)
         note = f"  —  {self._time_note}" if self._time_note else ""
+        reasons = (result.get("photometry") or {}).get("frame_reasons", [])
+        skipped = [(i, r) for i, r in enumerate(reasons) if r]
+        if skipped:
+            note = f"  —  skipped {len(skipped)} frame(s), first: #{skipped[0][0]} {skipped[0][1]}" + note
         self._bottom.set_status(f"Photometry complete — scatter {scatter:.4f} mag{note}")
 
     def _on_frame_flagged(self, frame_index: int, flagged: bool) -> None:

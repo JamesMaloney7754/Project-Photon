@@ -11,9 +11,10 @@ readme = "README.md"
 license = { text = "MIT" }
 
 dependencies = [
+    "astroalign>=2.6",
     "PySide6>=6.7",
     "astropy>=6.0",
-    "photutils>=1.13",
+    "photutils>=3.0",
     "astroquery>=0.4.7",
     "lightkurve>=2.4",
     "scipy>=1.13",
