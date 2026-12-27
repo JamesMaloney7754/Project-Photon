@@ -25,6 +25,7 @@ from PySide6.QtGui import (
     QPen,
 )
 from PySide6.QtWidgets import (
+    QApplication,
     QGraphicsOpacityEffect,
     QSizePolicy,
     QStackedWidget,
@@ -38,6 +39,7 @@ from photon.utils.stretch import stretch_image
 logger = logging.getLogger(__name__)
 
 _UNSET: object = object()  # sentinel for optional display_stars arguments
+_PIXELS_PER_NOTCH = 60.0    # trackpad travel equal to one mouse-wheel notch
 
 # ── Empty-state widget ────────────────────────────────────────────────────────────────────────
 
@@ -206,6 +208,8 @@ class FitsCanvas(QWidget):
         self._mpl_canvas.mpl_connect("button_press_event",   self._on_canvas_click)
         self._mpl_canvas.mpl_connect("motion_notify_event",  self._on_canvas_drag)
         self._mpl_canvas.mpl_connect("button_release_event", self._on_canvas_release)
+
+        self._mpl_canvas.mpl_connect("scroll_event", self._on_scroll)
 
         mpl_wrapper = QWidget()
         mpl_wrapper.setStyleSheet(f"background-color: {bg};")
@@ -836,44 +840,33 @@ class FitsCanvas(QWidget):
     # Zoom / pan
     # ------------------------------------------------------------------
 
-    def wheelEvent(self, event: Any) -> None:  # type: ignore[override]
-        """Scroll-to-zoom: 15% per step, clamped to [0.8×, 8×], zoom toward cursor."""
-        if self._image_obj is None:
+    def _on_scroll(self, event: Any) -> None:
+        """Zoom toward the cursor: 15% per wheel notch, clamped to 0.8x–8x."""
+        if self._image_obj is None or event.xdata is None or event.ydata is None:
             return
 
-        # Convert wheel pixel position to matplotlib data coordinates
-        pos = event.position() if hasattr(event, "position") else event.posF()
-        widget_x, widget_y = pos.x(), pos.y()
+        notches = float(event.step)
+        # Matplotlib reports trackpad scrolling in pixels, not wheel notches.
+        gui = event.guiEvent
+        if (
+            gui is not None
+            and not gui.pixelDelta().isNull()
+            and QApplication.platformName() != "xcb"
+        ):
+            notches /= _PIXELS_PER_NOTCH
+        # One event never zooms more than one notch, however fast the swipe.
+        notches = max(-1.0, min(1.0, notches))
 
-        # Map Qt widget coords to mpl figure coords
-        fig_w = self._mpl_canvas.width()
-        fig_h = self._mpl_canvas.height()
-        if fig_w == 0 or fig_h == 0:
-            return
-
-        # Get data coords under the cursor before zoom
-        try:
-            inv = self._ax.transData.inverted()
-            mpl_pt = inv.transform((widget_x, fig_h - widget_y))
-            cursor_dx, cursor_dy = float(mpl_pt[0]), float(mpl_pt[1])
-        except Exception:
-            cursor_dx, cursor_dy = 0.0, 0.0
-
-        # Determine zoom direction
-        delta = event.angleDelta().y() if hasattr(event.angleDelta(), "y") else 0
-        factor = 1.15 if delta > 0 else (1.0 / 1.15)
-        new_zoom = max(0.8, min(8.0, self._zoom_level * factor))
+        new_zoom = max(0.8, min(8.0, self._zoom_level * 1.15**notches))
         if new_zoom == self._zoom_level:
             return
 
-        # Adjust pan so the point under the cursor stays fixed
+        # Move the view centre so the point under the cursor stays put.
         scale = new_zoom / self._zoom_level
-        self._pan_offset[0] = cursor_dx - (cursor_dx - self._pan_offset[0]) / scale
-        self._pan_offset[1] = cursor_dy - (cursor_dy - self._pan_offset[1]) / scale
+        for axis, cursor in enumerate((float(event.xdata), float(event.ydata))):
+            self._pan_offset[axis] = cursor - (cursor - self._pan_offset[axis]) / scale
         self._zoom_level = new_zoom
-
         self._apply_view_transform()
-        event.accept()
 
     def mouseMoveEvent(self, event: Any) -> None:  # type: ignore[override]
         """Pan via matplotlib motion_notify_event (connected in __init__)."""
@@ -986,14 +979,12 @@ class FitsCanvas(QWidget):
             self.update()
             event.acceptProposedAction()
         else:
-            logger.warning("No .fits or .fit files in what was dropped.")
             event.ignore()
 
     def dragMoveEvent(self, event: Any) -> None:
         if event.mimeData().hasUrls():
             event.acceptProposedAction()
         else:
-            logger.warning("No .fits or .fit files in what was dropped.")
             event.ignore()
 
     def dragLeaveEvent(self, event: Any) -> None:
