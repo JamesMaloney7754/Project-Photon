@@ -65,12 +65,14 @@ from photon.ui.pipeline_badge_bar import PipelineBadgeBar
 from photon.ui.session_sidebar import SessionSidebar
 from photon.ui.star_table_widget import StarTableWidget
 from photon.ui.theme import Colors, Typography, make_transparent
+from photon.ui.variability_dialog import VariabilityDialog
 from photon.workers.alignment_worker import AlignmentWorker
 from photon.workers.comparison_worker import ComparisonWorker
 from photon.workers.fits_worker import FitsLoaderWorker
 from photon.workers.photometry_worker import PhotometryWorker
 from photon.workers.resolve_worker import ResolveNameWorker
 from photon.workers.star_detection_worker import StarDetectionWorker
+from photon.workers.variability_worker import VariabilityWorker
 
 logger = logging.getLogger(__name__)
 
@@ -331,6 +333,9 @@ class MainWindow(QMainWindow):
         self._settings_window: object | None = None
         self._coordinate_dialog = CoordinateDialog(self)
         self._coordinate_dialog.submitted.connect(self._on_coordinates_submitted)
+        self._variability_dialog = VariabilityDialog(self)
+        self._variability_dialog.star_chosen.connect(self._on_candidate_chosen)
+        self._search_anchor = 0
 
     def _build_layout(self) -> None:
         bg = BackgroundWidget()
@@ -497,6 +502,7 @@ class MainWindow(QMainWindow):
             lambda: self._set_picking("select_comparison")
         )
         self._star_table.coordinates_clicked.connect(self._open_coordinates)
+        self._star_table.search_clicked.connect(self._start_search)
         self._star_table.auto_select_clicked.connect(self._auto_select_comparisons)
         self._star_table.run_photometry_clicked.connect(self._run_photometry)
         self._star_table.target_clear_requested.connect(self._on_target_cleared)
@@ -618,6 +624,8 @@ class MainWindow(QMainWindow):
         self._phot_panel.clear_comparison_stars()
         self._canvas.clear()
         self._set_picking("none")
+        self._variability_dialog.hide()
+        self._star_table.set_searching(False)
 
         self.session.image_stack = stack
         self.session.headers     = headers
@@ -866,6 +874,81 @@ class MainWindow(QMainWindow):
         self._show_cutout(picked, "Target" if mode == "select_target" else "Comparison")
         self._warn_if_saturated(picked)
         return True
+
+    # ------------------------------------------------------------------
+    # Candidate search
+    # ------------------------------------------------------------------
+
+    def _start_search(self) -> None:
+        session = self.session
+        if session.alignment is None:
+            self._bottom.set_status(
+                "Load images and wait for frame matching before searching."
+            )
+            return
+        sm = get_settings_manager()
+        worker = VariabilityWorker(
+            session.image_stack,
+            session.alignment,
+            session.headers,
+            saturation_level(session.image_stack, session.headers),
+            float(sm.get("photometry/annulus_inner_px")),
+            float(sm.get("photometry/annulus_outer_px")),
+            wcs=session.wcs,
+            wcs_frame=session.wcs_frame,
+        )
+        generation = self._load_generation
+        worker.progress.changed.connect(
+            lambda done, total: self._on_search_progress(generation, done, total)
+        )
+        worker.signals.result.connect(
+            lambda result: self._on_search_done(generation, result)
+        )
+        worker.signals.error.connect(
+            lambda tb: self._on_search_failed(generation, tb)
+        )
+        self._star_table.set_searching(True)
+        self._bottom.set_status("Searching for variables and transits…")
+        QThreadPool.globalInstance().start(worker)
+
+    def _on_search_progress(self, generation: int, done: int, total: int) -> None:
+        if generation == self._load_generation and done < total:
+            self._bottom.set_status(f"Measuring every star… frame {done}/{total}")
+
+    def _on_search_done(self, generation: int, result: object) -> None:
+        if generation != self._load_generation:
+            return
+        self._star_table.set_searching(False)
+        self._search_anchor = result.anchor
+        self._variability_dialog.show_result(result)
+        self._variability_dialog.show()
+        self._variability_dialog.raise_()
+        self._bottom.set_status(f"Search finished: {len(result.candidates)} stars ranked")
+
+    def _on_search_failed(self, generation: int, tb: str) -> None:
+        if generation != self._load_generation:
+            return
+        self._star_table.set_searching(False)
+        logger.error("Candidate search failed. %s", tb)
+
+    def _on_candidate_chosen(self, x: float, y: float) -> None:
+        """Select a ranked star, given in anchor-frame pixels, as the target."""
+        alignment = self.session.alignment
+        moved = None if alignment is None else alignment.transform(
+            [(x, y)], self._search_anchor, self._current_frame
+        )
+        if moved is None:
+            logger.warning(
+                "Frame %d is not matched; show another frame to select the star.",
+                self._current_frame,
+            )
+            return
+        index = self._current_frame
+        xy = (float(moved[0][0]), float(moved[0][1]))
+        found = star_at(
+            self.session.image_stack[index], xy, alignment.fwhm, self._frame_stars(index)
+        )
+        self._apply_pick(found or xy, "select_target")
 
     # ------------------------------------------------------------------
     # Selection by coordinates

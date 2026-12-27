@@ -79,6 +79,7 @@ class StarTableWidget(QWidget):
     select_target_clicked : Signal()
     add_comparison_clicked : Signal()
     coordinates_clicked : Signal()
+    search_clicked : Signal()
     auto_select_clicked : Signal()
     run_photometry_clicked : Signal()
     row_clicked : Signal(str)
@@ -92,6 +93,7 @@ class StarTableWidget(QWidget):
     select_target_clicked:       Signal = Signal()
     add_comparison_clicked:      Signal = Signal()
     coordinates_clicked:         Signal = Signal()
+    search_clicked:              Signal = Signal()
     auto_select_clicked:         Signal = Signal()
     run_photometry_clicked:      Signal = Signal()
     row_clicked:                 Signal = Signal(str)
@@ -278,6 +280,12 @@ class StarTableWidget(QWidget):
         self._run_btn.clicked.connect(self.run_photometry_clicked)
         root.addWidget(self._run_btn)
 
+        self._search_btn = QPushButton("Find variables and transits…")
+        self._search_btn.setFlat(True)
+        self._search_btn.setToolTip("Measure every usable star and rank the unusual ones")
+        self._search_btn.clicked.connect(self.search_clicked)
+        root.addWidget(self._search_btn)
+
     # ------------------------------------------------------------------
     # Public API
     # ------------------------------------------------------------------
@@ -296,6 +304,12 @@ class StarTableWidget(QWidget):
 
     def hide_cutout(self) -> None:
         self._cutout.clear()
+
+    def set_searching(self, searching: bool) -> None:
+        self._search_btn.setEnabled(not searching)
+        self._search_btn.setText(
+            "Searching…" if searching else "Find variables and transits…"
+        )
 
     def populate_detected(self, count: int) -> None:
         """Update the subtitle with the detection count."""

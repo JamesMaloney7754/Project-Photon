@@ -247,6 +247,42 @@ def _empty_vsx_table() -> Table:
     )
 
 
+# ── NASA Exoplanet Archive ─────────────────────────────────────────────────────
+
+
+def query_exoplanets(center: SkyCoord, radius_arcmin: float) -> Table:
+    """Known planets (``pscomppars``) within *radius_arcmin* of *center*.
+
+    Returns
+    -------
+    astropy.table.Table
+        Columns ``pl_name``, ``ra``, ``dec``.  Empty, with a warning logged, if
+        the archive cannot be reached.
+    """
+    empty = Table(names=["pl_name", "ra", "dec"], dtype=[str, float, float])
+    try:
+        from astroquery.ipac.nexsci.nasa_exoplanet_archive import NasaExoplanetArchive
+
+        result = NasaExoplanetArchive.query_region(
+            table="pscomppars",
+            coordinates=center,
+            radius=radius_arcmin * u.arcmin,
+            select="pl_name,ra,dec",
+        )
+    except Exception as exc:  # astroquery raises many unrelated types
+        logger.warning("NASA Exoplanet Archive query failed: %s", exc)
+        return empty
+    if result is None or len(result) == 0:
+        return empty
+
+    out = Table()
+    out["pl_name"] = [str(v) for v in result["pl_name"]]
+    for column in ("ra", "dec"):
+        values = result[column]
+        out[column] = np.asarray(getattr(values, "value", values), dtype=float)
+    return out
+
+
 # ── Combined query ─────────────────────────────────────────────────────────────
 
 

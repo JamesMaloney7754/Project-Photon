@@ -82,6 +82,8 @@ transit parameters — all within a single PySide6 GUI.
 | `photon/core/photometry.py` | Aperture photometry using `photutils`. |
 | `photon/core/star_detector.py` | FWHM estimation, star detection, comparison candidate filtering. |
 | `photon/core/tracking.py` | Frame-to-frame star matching (`astroalign`), aperture tracking, comparison screening. Never resamples pixels. |
+| `photon/core/coordinates.py` | RA/Dec parsing, SIMBAD name lookup, snapping a typed position to a star. |
+| `photon/core/variability.py` | Candidate search: hot-pixel rejection, ensemble photometry, scoring, catalog cross-match. |
 | `photon/core/transit.py` | Transit parameter extraction from detrended light curves. |
 | `photon/ui/main_window.py` | `QMainWindow` subclass; owns `PhotonSession`; orchestrates workers and panels. |
 | `photon/ui/background_widget.py` | `BackgroundWidget` — radial gradient deep space background; central widget of MainWindow. |
@@ -93,6 +95,11 @@ transit parameters — all within a single PySide6 GUI.
 | `photon/workers/fits_worker.py` | Off-thread worker that calls `fits_loader.load_fits`. |
 | `photon/workers/alignment_worker.py` | Off-thread `tracking.align_stack` with progress. |
 | `photon/workers/comparison_worker.py` | Off-thread `tracking.screen_comparisons`. |
+| `photon/workers/variability_worker.py` | Off-thread candidate search and cross-match. |
+| `photon/workers/resolve_worker.py` | Off-thread SIMBAD name lookup. |
+| `photon/ui/coordinate_dialog.py` | Select a star by pixel, RA/Dec or name. |
+| `photon/ui/variability_dialog.py` | Ranked candidate list with thumbnail light curves. |
+| `photon/ui/star_cutout.py` | Zoomed view of the chosen star. |
 | `photon/utils/stretch.py` | `astropy.visualization` stretch/interval helpers for display normalisation. |
 | `tests/conftest.py` | pytest fixtures: synthetic FITS, WCS FITS, cached remote sample. |
 | `tests/test_fits_loader.py` | Full test coverage for `fits_loader` happy paths and error cases. |
@@ -112,6 +119,18 @@ transit parameters — all within a single PySide6 GUI.
   status bar, so log at `WARNING` anything the user must know.
 - **Workers:** connect results with any callable; `BaseWorker` keeps its signals
   alive until queued results are delivered.
+
+---
+
+## Platform and UI Rules
+
+- The app is developed on macOS and tested on Windows over remote desktop: no
+  platform-only paths, commands or fonts, and no looping animations, blur or
+  heavy shadows.
+- The window must work at 960x600 and with display scaling.
+- Never style a container with a selector-less style sheet (it cascades onto
+  buttons); use `theme.make_transparent`.
+- Search results are called **candidates**, never detections.
 
 ---
 
