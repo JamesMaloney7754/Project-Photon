@@ -28,9 +28,15 @@ import logging
 import traceback
 from typing import Any
 
-from PySide6.QtCore import QObject, QRunnable, Signal
+from PySide6.QtCore import QObject, QRunnable, QTimer, Signal
 
 logger = logging.getLogger(__name__)
+
+
+# The pool deletes a worker as soon as run() returns.  Without another reference
+# its Signals object dies with it, and results still queued for a lambda are
+# silently dropped.  Each one is held here until those events have been handled.
+_LIVE_SIGNALS: set[Signals] = set()
 
 
 class Signals(QObject):
@@ -54,6 +60,15 @@ class Signals(QObject):
     result: Signal = Signal(object)
     error: Signal = Signal(str)
     finished: Signal = Signal()
+
+    def __init__(self) -> None:
+        super().__init__()
+        _LIVE_SIGNALS.add(self)
+        self.finished.connect(self._release)
+
+    def _release(self) -> None:
+        # A zero timer fires after the events already queued by this worker.
+        QTimer.singleShot(0, lambda: _LIVE_SIGNALS.discard(self))
 
 
 class BaseWorker(QRunnable):
