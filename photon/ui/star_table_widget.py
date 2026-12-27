@@ -26,7 +26,7 @@ from PySide6.QtWidgets import (
 
 from photon.core.settings_manager import get_settings_manager
 from photon.ui.star_cutout import StarCutout
-from photon.ui.theme import Colors, Typography
+from photon.ui.theme import Colors, Typography, make_transparent
 
 logger = logging.getLogger(__name__)
 
@@ -275,16 +275,25 @@ class StarTableWidget(QWidget):
         root.addLayout(grid)
 
     def _build_run_button(self, root: QVBoxLayout) -> None:
+        # The window places this bar outside the scrolling column, so the main
+        # actions are always in view.
+        self.action_bar = QWidget()
+        make_transparent(self.action_bar)
+        bar = QVBoxLayout(self.action_bar)
+        bar.setContentsMargins(8, 6, 8, 4)
+        bar.setSpacing(6)
+
         self._run_btn = QPushButton("Run Aperture Photometry")
         self._run_btn.setEnabled(False)
         self._run_btn.clicked.connect(self.run_photometry_clicked)
-        root.addWidget(self._run_btn)
+        bar.addWidget(self._run_btn)
 
         self._search_btn = QPushButton("Find variables and transits…")
         self._search_btn.setFlat(True)
         self._search_btn.setToolTip("Measure every usable star and rank the unusual ones")
         self._search_btn.clicked.connect(self.search_clicked)
-        root.addWidget(self._search_btn)
+        bar.addWidget(self._search_btn)
+        root.addWidget(self.action_bar)
 
     # ------------------------------------------------------------------
     # Public API

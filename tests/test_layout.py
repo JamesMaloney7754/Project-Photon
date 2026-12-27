@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 
+import numpy as np
 import pytest
 
 pytest.importorskip("pytestqt")
@@ -60,3 +61,18 @@ def test_star_table_stays_usable_on_a_short_window(window, qtbot) -> None:
     window._star_table.set_comparisons([(3.0, 4.0), (5.0, 6.0), (7.0, 8.0)])
     qtbot.wait(50)
     assert window._star_table._table.viewport().height() >= 4 * 28
+
+
+@pytest.mark.parametrize("size", [(960, 600), (1280, 720)])
+def test_main_actions_are_always_in_view(window, qtbot, size: tuple[int, int]) -> None:
+    window.resize(*size)
+    window._star_table.show_cutout(np.zeros((50, 50)), (25.0, 25.0), "Target")
+    qtbot.wait(50)
+    for button in (window._star_table._run_btn, window._star_table._search_btn):
+        assert button.visibleRegion().boundingRect().height() == button.height()
+
+
+def test_fit_button_has_room_for_its_label(window) -> None:
+    button = window._canvas._fit_btn
+    button.ensurePolished()
+    assert button.sizeHint().width() <= 36

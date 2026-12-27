@@ -397,9 +397,17 @@ class MainWindow(QMainWindow):
         right_column.setMinimumWidth(300)
         right_column.setMaximumWidth(380)
 
+        right_panel = QWidget()
+        make_transparent(right_panel)
+        right_layout = QVBoxLayout(right_panel)
+        right_layout.setContentsMargins(0, 0, 0, 0)
+        right_layout.setSpacing(0)
+        right_layout.addWidget(right_column, 1)
+        right_layout.addWidget(self._star_table.action_bar)
+
         self._splitter.addWidget(left_pane)
         self._splitter.addWidget(self._v_splitter)
-        self._splitter.addWidget(right_column)
+        self._splitter.addWidget(right_panel)
         self._splitter.setCollapsible(0, False)
         self._splitter.setCollapsible(2, False)
         self._splitter.setStretchFactor(0, 0)

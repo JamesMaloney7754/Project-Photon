@@ -218,6 +218,7 @@ class FitsCanvas(QWidget):
             f"  color: {Colors.FG_4};"
             f"  border: 1px solid {Colors.BORDER};"
             f"  border-radius: 4px;"
+            f"  padding: 0;"
             f"  font-size: 8px;"
             f"  font-family: 'JetBrains Mono', monospace;"
             f"}}"
