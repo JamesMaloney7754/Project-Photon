@@ -59,3 +59,6 @@ assets/icon.ico
 
 # PyInstaller working directories (dist/ and build/ already covered above)
 uv.lock
+
+# Local Claude Code settings (contain personal file paths)
+.claude/settings.local.json
