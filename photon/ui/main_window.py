@@ -45,8 +45,13 @@ from PySide6.QtWidgets import (
 from photon.core.fits_loader import read_observation_times
 from photon.core.session import PhotonSession
 from photon.core.settings_manager import get_settings_manager
-from photon.core.star_detector import select_comparison_stars, snap_to_nearest_star
-from photon.core.tracking import recentre
+from photon.core.star_detector import estimate_fwhm, select_comparison_stars
+from photon.core.tracking import (
+    count_saturated_frames,
+    locate_star,
+    recentre,
+    saturation_level,
+)
 from photon.ui.background_widget import BackgroundWidget
 from photon.ui.bottom_bar import BottomBarWidget
 from photon.ui.cockpit_pane import CockpitPane
@@ -60,6 +65,7 @@ from photon.ui.session_sidebar import SessionSidebar
 from photon.ui.star_table_widget import StarTableWidget
 from photon.ui.theme import Colors, Typography
 from photon.workers.alignment_worker import AlignmentWorker
+from photon.workers.comparison_worker import ComparisonWorker
 from photon.workers.fits_worker import FitsLoaderWorker
 from photon.workers.photometry_worker import PhotometryWorker
 from photon.workers.star_detection_worker import StarDetectionWorker
@@ -656,7 +662,7 @@ class MainWindow(QMainWindow):
         sm = get_settings_manager()
         worker = StarDetectionWorker(
             frame,  # type: ignore[arg-type]
-            fwhm=sm.get("photometry/detection_fwhm"),
+            fwhm=sm.get("photometry/fwhm_override_px"),
             threshold_sigma=sm.get("photometry/detection_threshold_sigma"),
         )
         worker.signals.result.connect(self._on_stars_detected)
@@ -667,7 +673,7 @@ class MainWindow(QMainWindow):
         sm = get_settings_manager()
         worker = AlignmentWorker(
             self.session.image_stack,
-            fwhm=sm.get("photometry/detection_fwhm"),
+            fwhm=sm.get("photometry/fwhm_override_px"),
             threshold_sigma=sm.get("photometry/detection_threshold_sigma"),
         )
         generation = self._load_generation
@@ -849,7 +855,8 @@ class MainWindow(QMainWindow):
         if not self._selection():
             self.session.reference_frame = index
 
-        picked = self._to_reference(self._locate_click(x, y, index), index)
+        located = self._locate_click(x, y, index)
+        picked = None if located is None else self._to_reference(located, index)
         self._canvas.set_interaction_mode("none")
         if picked is None:
             return
@@ -868,14 +875,41 @@ class MainWindow(QMainWindow):
             self._star_table.set_comparisons(self.session.comparison_xys)
             self._phot_panel.set_comparisons(self.session.comparison_xys)
         self._refresh_overlays()
+        self._warn_if_saturated(picked)
 
-    def _locate_click(self, x: float, y: float, index: int) -> tuple[float, float]:
-        """Turn a click on frame *index* into a star position."""
+    def _fwhm(self, index: int) -> float:
+        if self.session.alignment is not None:
+            return self.session.alignment.fwhm
         stars = self._frame_stars(index)
-        row = snap_to_nearest_star(x, y, stars) if stars is not None else None
-        if row is None:
-            return (x, y)
-        return (float(stars["x_centroid"][row]), float(stars["y_centroid"][row]))
+        if stars is not None:
+            return float(stars.meta["fwhm"])
+        return estimate_fwhm(self.session.image_stack[index])
+
+    def _locate_click(
+        self, x: float, y: float, index: int
+    ) -> tuple[float, float] | None:
+        """Turn a click on frame *index* into a star position."""
+        found = locate_star(
+            self.session.image_stack[index], (x, y), self._fwhm(index), self._frame_stars(index)
+        )
+        if found is None:
+            logger.warning("No star at (%.0f, %.0f) on this frame.", x, y)
+        return found
+
+    def _warn_if_saturated(self, xy: tuple[float, float]) -> None:
+        session = self.session
+        if session.alignment is None:
+            return
+        frames = count_saturated_frames(
+            session.image_stack, session.alignment, xy, session.reference_frame,
+            saturation_level(session.image_stack, session.headers),
+        )
+        if frames:
+            logger.warning(
+                "The star at (%.0f, %.0f) is saturated on %d of %d frames; "
+                "it will distort the light curve.",
+                xy[0], xy[1], frames, session.image_stack.shape[0],
+            )
 
     def _to_reference(
         self, xy: tuple[float, float], index: int
@@ -1090,37 +1124,67 @@ class MainWindow(QMainWindow):
             self._phot_panel.update_comparison_catalog_names(name_map)
 
     def _auto_select_comparisons(self) -> None:
-        stars = self.session.detected_stars
-        txy   = self.session.target_xy
-        if stars is None or txy is None:
-            self._bottom.set_status("Detect stars and select a target first.")
+        session = self.session
+        if session.target_xy is None:
+            self._bottom.set_status("Select a target star first.")
             return
-
+        if session.alignment is None:
+            self._bottom.set_status("Still matching stars across frames — try again shortly.")
+            return
+        stars = self._frame_stars(session.reference_frame)
         sm = get_settings_manager()
-        image_shape = (
-            self.session.image_stack[0].shape
-            if self.session.image_stack is not None
-            else None
-        )
-        comps = select_comparison_stars(
-            stars, txy[0], txy[1],
+        margin = float(sm.get("photometry/annulus_outer_px"))
+        candidates = select_comparison_stars(
+            stars,
+            session.target_xy[0],
+            session.target_xy[1],
             min_snr=sm.get("photometry/min_comparison_snr"),
-            max_stars=sm.get("photometry/max_comparison_stars"),
-            image_shape=image_shape,
-            edge_margin_px=50.0,
+            max_stars=200,
+            image_shape=session.image_stack.shape[1:],
+            edge_margin_px=margin,
+            saturation_fraction=None,
         )
-        xys = [
-            (float(comps["x_centroid"][i]), float(comps["y_centroid"][i]))
-            for i in range(len(comps))
+        positions = [
+            (float(r["x_centroid"]), float(r["y_centroid"])) for r in candidates
         ]
+        self._bottom.set_status("Checking comparison stars on every frame…")
+        worker = ComparisonWorker(
+            session.image_stack,
+            session.alignment,
+            positions,
+            reference_frame=session.reference_frame,
+            margin=margin,
+            saturation=saturation_level(session.image_stack, session.headers),
+            max_stars=sm.get("photometry/max_comparison_stars"),
+        )
+        generation = self._load_generation
+        worker.signals.result.connect(
+            lambda result: self._on_comparisons_screened(generation, result)
+        )
+        worker.signals.error.connect(
+            lambda tb: logger.error("Comparison selection failed. %s", tb)
+        )
+        QThreadPool.globalInstance().start(worker)
+
+    def _on_comparisons_screened(self, generation: int, result: object) -> None:
+        if generation != self._load_generation or self.session.target_xy is None:
+            return
+        xys, rejections = result  # type: ignore[misc]
+        if not xys:
+            logger.warning(
+                "No suitable comparison star: every candidate was saturated, "
+                "left the image or was not visible on some frame."
+            )
+            return
         self.session.comparison_xys = xys
         self._star_table.set_comparisons(xys)
         self._phot_panel.set_comparisons(xys)
         self._refresh_overlays()
-        self._bottom.set_status(f"Auto-selected {len(xys)} comparison stars.")
+        rejected = sum(bool(r) for r in rejections)
+        self._bottom.set_status(
+            f"Selected {len(xys)} comparison stars ({rejected} rejected as unusable)"
+        )
 
-    # ------------------------------------------------------------------
-    # Photometry
     # ------------------------------------------------------------------
 
     def _run_photometry(self) -> None:

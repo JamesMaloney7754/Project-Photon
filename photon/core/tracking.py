@@ -15,7 +15,7 @@ from typing import Callable, Optional
 import numpy as np
 from scipy.ndimage import maximum_filter
 
-from photon.core.star_detector import detect_stars
+from photon.core.star_detector import detect_stars, estimate_fwhm, snap_to_nearest_star
 
 logger = logging.getLogger(__name__)
 
@@ -115,7 +115,7 @@ def _match(source: np.ndarray, target: np.ndarray) -> tuple[np.ndarray, float]:
 
 def align_stack(
     stack: np.ndarray,
-    fwhm: float = 3.0,
+    fwhm: Optional[float] = None,
     threshold_sigma: float = 5.0,
     progress: Callable[[int, int], None] | None = None,
 ) -> Alignment:
@@ -128,7 +128,9 @@ def align_stack(
     ----------
     stack : np.ndarray
         ``(N, height, width)`` image stack.  It is not modified.
-    fwhm, threshold_sigma : float
+    fwhm : float or None
+        Stellar FWHM; ``None`` or ``0`` measures it from the first frame.
+    threshold_sigma : float
         Passed to :func:`~photon.core.star_detector.detect_stars`.
     progress : callable or None
         Called as ``progress(done, total)`` after each frame's detection.
@@ -139,6 +141,8 @@ def align_stack(
         Frames that could not be matched carry a ``reason``.
     """
     n = len(stack)
+    if not fwhm:
+        fwhm = estimate_fwhm(stack[0])
     stars = []
     for i in range(n):
         stars.append(detect_stars(stack[i], fwhm=fwhm, threshold_sigma=threshold_sigma))
@@ -343,3 +347,116 @@ def track_positions(
         xy[i] = current
 
     return xy, reasons
+
+
+def locate_star(
+    image: np.ndarray,
+    click_xy: tuple[float, float],
+    fwhm: float,
+    stars: object = None,
+) -> Optional[tuple[float, float]]:
+    """Turn a clicked position into a star position.
+
+    The image is centroided at the click first.  Only if that finds nothing is
+    a detected star within one FWHM of the click used.
+
+    Returns
+    -------
+    tuple[float, float] or None
+        ``None`` when there is no star at the clicked position.
+    """
+    x, y, found = recentre(image, click_xy, fwhm)
+    if found:
+        return x, y
+    row = snap_to_nearest_star(*click_xy, stars, max_distance_px=fwhm)
+    if row is None:
+        return None
+    return float(stars["x_centroid"][row]), float(stars["y_centroid"][row])
+
+
+def saturation_level(stack: np.ndarray, headers: list | None = None) -> Optional[float]:
+    """Return the pixel value at which the camera saturates.
+
+    ``SATURATE`` from the first header is used when present.  Otherwise the
+    smallest of the 12-, 14- and 16-bit ceilings that no pixel exceeds is
+    assumed, or ``None`` for data beyond 16 bits.
+    """
+    if headers:
+        value = headers[0].get("SATURATE")
+        if value is not None:
+            return float(value)
+    peak = float(np.nanmax(stack))
+    return next((float(c) for c in (4095, 16383, 65535) if peak <= c), None)
+
+
+def screen_comparisons(
+    stack: np.ndarray,
+    alignment: Alignment,
+    positions: list[tuple[float, float]],
+    reference_frame: int = 0,
+    margin: float = 20.0,
+    saturation: Optional[float] = None,
+    max_stars: int | None = None,
+) -> tuple[list[tuple[float, float]], list[str]]:
+    """Check that stars are usable as comparisons on *every* matched frame.
+
+    A star is rejected if its aperture ever leaves the image, if it cannot be
+    found on any frame, or if its peak ever reaches 90 % of *saturation*.
+
+    Returns
+    -------
+    accepted : list of (x, y)
+        Positions that passed, at most *max_stars*, in the order given.
+    rejections : list of str
+        For each position in *positions* that was examined, why it was rejected
+        (empty string if accepted).
+    """
+    _, height, width = stack.shape
+    limit = None if saturation is None else 0.9 * saturation
+    accepted: list[tuple[float, float]] = []
+    rejections: list[str] = []
+    for position in positions:
+        if max_stars is not None and len(accepted) >= max_stars:
+            break
+        reason = ""
+        for i in range(len(stack)):
+            moved = alignment.transform([position], reference_frame, i)
+            if moved is None:
+                continue
+            x, y = moved[0]
+            if not (margin <= x <= width - 1 - margin and margin <= y <= height - 1 - margin):
+                reason = f"leaves the image on frame {i}"
+                break
+            cx, cy, found = recentre(stack[i], (x, y), alignment.fwhm)
+            if not found:
+                reason = f"not visible on frame {i}"
+                break
+            xi, yi = int(round(cx)), int(round(cy))
+            if limit is not None and stack[i][yi - 2: yi + 3, xi - 2: xi + 3].max() >= limit:
+                reason = f"saturated on frame {i}"
+                break
+        rejections.append(reason)
+        if not reason:
+            accepted.append((float(position[0]), float(position[1])))
+    return accepted, rejections
+
+
+def count_saturated_frames(
+    stack: np.ndarray,
+    alignment: Alignment,
+    position: tuple[float, float],
+    reference_frame: int,
+    saturation: Optional[float],
+) -> int:
+    """Number of matched frames on which the star reaches 90 % of *saturation*."""
+    if saturation is None:
+        return 0
+    count = 0
+    for i in range(len(stack)):
+        moved = alignment.transform([position], reference_frame, i)
+        if moved is None:
+            continue
+        xi, yi = np.rint(moved[0]).astype(int)
+        box = stack[i][max(yi - 2, 0): yi + 3, max(xi - 2, 0): xi + 3]
+        count += bool(box.size and box.max() >= 0.9 * saturation)
+    return count

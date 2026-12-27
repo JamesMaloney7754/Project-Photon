@@ -10,10 +10,10 @@ import pytest
 pytest.importorskip("pytestqt")
 
 from astropy.io import fits  # noqa: E402
-from tests.test_tracking import MOTIONS, STARS, _frame, _move  # noqa: E402
 
 from photon.core.tracking import align_stack  # noqa: E402
 from photon.ui.main_window import MainWindow  # noqa: E402
+from tests.test_tracking import MOTIONS, STARS, _frame, _move  # noqa: E402
 
 
 def test_overlays_follow_stars(qtbot, monkeypatch) -> None:

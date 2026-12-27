@@ -28,7 +28,7 @@ class StarDetectionWorker(BaseWorker):
     def __init__(
         self,
         image: np.ndarray,
-        fwhm: float = 3.0,
+        fwhm: float = 0.0,
         threshold_sigma: float = 5.0,
     ) -> None:
         super().__init__()
@@ -47,7 +47,7 @@ class StarDetectionWorker(BaseWorker):
         from photon.core.star_detector import detect_stars
 
         logger.info(
-            "StarDetectionWorker: starting detection on image %s, fwhm=%.1f, sigma=%.1f",
+            "StarDetectionWorker: starting detection on image %s, fwhm=%.1f (0 = auto), sigma=%.1f",
             self._image.shape, self._fwhm, self._threshold_sigma,
         )
         try:

@@ -40,7 +40,7 @@ DEFAULTS: dict[str, Any] = {
     "photometry/aperture_radius_px": 8.0,
     "photometry/annulus_inner_px": 12.0,
     "photometry/annulus_outer_px": 20.0,
-    "photometry/detection_fwhm": 3.0,
+    "photometry/fwhm_override_px": 0.0,  # 0 = measure from the image
     "photometry/detection_threshold_sigma": 5.0,
     "photometry/max_comparison_stars": 10,
     "photometry/min_comparison_snr": 50.0,
