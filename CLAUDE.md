@@ -2,17 +2,24 @@
 
 ## Git Workflow
 
-- There is ONE branch: main. No other branches exist.
-- The old feature branch claude/scaffold-photon-app-pKMU2 was deleted
-  and must NEVER be referenced again.
-- Local git commits are unreliable in this environment.
-- ALWAYS use the GitHub MCP push tool to write files directly to main.
-- After making file edits, push via MCP targeting branch: "main" explicitly.
-- Then run: git fetch origin && git reset --hard origin/main
-  to sync the local repo with what was pushed.
-- Verify success by running: git log --oneline -3
-  The new commit must appear above 9509ac4.
-- For tags, print: "Run in terminal: git tag vX.X.X && git push origin vX.X.X"
+- Work on `main`.
+- Commit locally with `git`. **Never push** (no `git push`, no MCP push tool,
+  no tag pushes). The maintainer pushes after testing.
+- Make one commit per numbered task. Run `pytest` before each commit and show
+  the real output.
+- When the work is done, show `git log --oneline -3`.
+- This repository is public. Never commit a location, API keys, or personal
+  file paths.
+
+## Development Environment
+
+```bash
+uv pip install --python .venv/bin/python -e ".[dev,ui-test]"
+QT_QPA_PLATFORM=offscreen .venv/bin/pytest
+```
+
+Tests that use the real EXOTIC sample set run only when `PHOTON_SAMPLE_DIR`
+points at the `HatP32Dec202017` folder (kept outside this repository).
 
 ---
 
