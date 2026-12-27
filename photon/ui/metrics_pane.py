@@ -42,8 +42,8 @@ class MetricsPane(CockpitPane):
         content = QWidget()
         make_transparent(content)
         grid = QGridLayout(content)
-        grid.setContentsMargins(16, 12, 16, 16)
-        grid.setHorizontalSpacing(18)
+        grid.setContentsMargins(10, 12, 8, 16)
+        grid.setHorizontalSpacing(8)
         grid.setVerticalSpacing(12)
 
         self._ra_stat    = BigStatWidget(label="RA Center",      value="—")

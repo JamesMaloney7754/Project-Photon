@@ -7,7 +7,7 @@ outside of this file.
 
 from __future__ import annotations
 
-from PySide6.QtGui import QFont
+from PySide6.QtGui import QColor, QFont, QPalette
 from PySide6.QtWidgets import QApplication, QWidget
 
 
@@ -401,7 +401,7 @@ QTableWidget {{
     border: none;
     outline: none;
     color: {C.FG};
-    alternate-background-color: rgba(22, 24, 38, 60);
+    alternate-background-color: {C.BG_PANEL_2};
 }}
 QTableWidget::item {{
     padding: 3px 6px;
@@ -481,6 +481,26 @@ QTabBar::tab:selected {{
 """
 
 
+def _dark_palette() -> QPalette:
+    palette = QPalette()
+    for role, color in (
+        (QPalette.ColorRole.Window, Colors.BACKGROUND),
+        (QPalette.ColorRole.WindowText, Colors.FG),
+        (QPalette.ColorRole.Base, Colors.BG_PANEL),
+        (QPalette.ColorRole.AlternateBase, Colors.BG_PANEL_2),
+        (QPalette.ColorRole.Text, Colors.FG),
+        (QPalette.ColorRole.Button, Colors.BG_PANEL_2),
+        (QPalette.ColorRole.ButtonText, Colors.FG),
+        (QPalette.ColorRole.ToolTipBase, Colors.BG_PANEL),
+        (QPalette.ColorRole.ToolTipText, Colors.FG),
+        (QPalette.ColorRole.PlaceholderText, Colors.FG_4),
+        (QPalette.ColorRole.Highlight, Colors.ACCENT),
+        (QPalette.ColorRole.HighlightedText, Colors.FG),
+    ):
+        palette.setColor(role, QColor(color))
+    return palette
+
+
 def apply_theme(app: QApplication) -> None:
     """Apply the Cockpit theme to *app*.
 
@@ -489,6 +509,10 @@ def apply_theme(app: QApplication) -> None:
     app : QApplication
         The running application instance.
     """
+    # Anything the style sheet does not paint takes the palette.  Without this it
+    # follows the system, so a light Windows theme shows through as white.
+    app.setStyle("Fusion")
+    app.setPalette(_dark_palette())
     app.setStyleSheet(build_stylesheet())
     font = QFont("Inter")
     font.setStyleHint(QFont.StyleHint.SansSerif)

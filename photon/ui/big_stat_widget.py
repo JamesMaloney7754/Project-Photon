@@ -8,6 +8,9 @@ from PySide6.QtWidgets import QSizePolicy, QWidget
 
 from photon.ui.theme import Colors, Typography
 
+_TEXT_LEFT = 10
+_TEXT_RIGHT = 2
+
 
 class BigStatWidget(QWidget):
     """A single stat cell matching the cockpit BigStat component.
@@ -54,7 +57,7 @@ class BigStatWidget(QWidget):
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
-        self.setMinimumSize(120, 72)
+        self.setMinimumSize(92, 72)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
 
         self._label  = label
@@ -78,6 +81,7 @@ class BigStatWidget(QWidget):
     def set_value(self, text: str) -> None:
         """Update the value and trigger the flash animation."""
         self._value = text
+        self.setToolTip(f"{self._label}: {text}")
         self._flash_anim.stop()
         self._flash_anim.setStartValue(1.0)
         self._flash_anim.setEndValue(0.0)
@@ -93,6 +97,19 @@ class BigStatWidget(QWidget):
         """Change the accent line colour."""
         self._accent = color
         self.update()
+
+    def value_font(self) -> QFont:
+        """The largest monospace font, up to 18 px, at which the value fits."""
+        font = QFont("JetBrains Mono")
+        font.setStyleHint(QFont.StyleHint.Monospace)
+        font.setFamilies(["JetBrains Mono", "Cascadia Mono", "Consolas", "Menlo"])
+        font.setWeight(QFont.Weight(Typography.WEIGHT_REGULAR))
+        available = self.width() - _TEXT_LEFT - _TEXT_RIGHT
+        for size in range(18, 8, -1):
+            font.setPixelSize(size)
+            if QFontMetrics(font).horizontalAdvance(self._value) <= available:
+                break
+        return font
 
     # ------------------------------------------------------------------
     # Paint
@@ -117,7 +134,7 @@ class BigStatWidget(QWidget):
         painter.setFont(lbl_font)
         painter.setPen(QColor(Colors.FG_4))
         painter.drawText(
-            QRect(14, 14, w - 18, 12),
+            QRect(_TEXT_LEFT, 14, w - 12, 12),
             Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop,
             self._label.upper(),
         )
@@ -127,14 +144,10 @@ class BigStatWidget(QWidget):
         vr = int(0xe7 + (0xff - 0xe7) * f)
         vg = int(0xec + (0xff - 0xec) * f)
         vb = int(0xf5 + (0xff - 0xf5) * f)
-        val_font = QFont("JetBrains Mono")
-        val_font.setStyleHint(QFont.StyleHint.Monospace)
-        val_font.setPixelSize(18)
-        val_font.setWeight(QFont.Weight(Typography.WEIGHT_REGULAR))
-        painter.setFont(val_font)
+        painter.setFont(self.value_font())
         painter.setPen(QColor(vr, vg, vb))
         painter.drawText(
-            QRect(14, 30, w - 18, 22),
+            QRect(_TEXT_LEFT, 30, w - _TEXT_LEFT - _TEXT_RIGHT, 22),
             Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop,
             self._value,
         )
@@ -147,7 +160,7 @@ class BigStatWidget(QWidget):
             painter.setFont(err_font)
             painter.setPen(QColor(Colors.FG_3))
             painter.drawText(
-                QRect(14, 54, w - 18, 13),
+                QRect(_TEXT_LEFT, 54, w - 12, 13),
                 Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop,
                 self._error,
             )

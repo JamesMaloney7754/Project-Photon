@@ -189,8 +189,14 @@ class StarTableWidget(QWidget):
         hh.resizeSection(1, 50)
         hh.resizeSection(2, 60)
         hh.resizeSection(3, 100)
-        hh.setStretchLastSection(True)
+        hh.setStretchLastSection(False)
+        hh.setMinimumSectionSize(20)
         hh.setSectionResizeMode(0, QHeaderView.ResizeMode.Fixed)
+        hh.setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
+        hh.resizeSection(4, 40)
+        self._table.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        # Header plus at least four rows stay visible.
+        self._table.setMinimumHeight(140)
 
         # Row height
         self._table.verticalHeader().setDefaultSectionSize(28)

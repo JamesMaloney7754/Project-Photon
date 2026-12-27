@@ -11,7 +11,6 @@ from PySide6.QtCore import (
     QMetaObject,
     QObject,
     QPoint,
-    QPropertyAnimation,
     Qt,
     QThreadPool,
     QTimer,
@@ -28,13 +27,13 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import (
     QDialog,
     QFileDialog,
-    QGraphicsOpacityEffect,
     QHBoxLayout,
     QMainWindow,
     QMenu,
     QMessageBox,
     QPlainTextEdit,
     QPushButton,
+    QScrollArea,
     QShortcut,
     QSplitter,
     QToolButton,
@@ -286,7 +285,8 @@ class MainWindow(QMainWindow):
         self._play_timer.timeout.connect(self._advance_frame)
 
         self.setWindowTitle("Photon")
-        self.setMinimumSize(1200, 750)
+        self.setMinimumSize(960, 600)
+        self.resize(1280, 800)
         self.setMenuBar(None)  # type: ignore[arg-type]
 
         self._build_components()
@@ -378,12 +378,18 @@ class MainWindow(QMainWindow):
         right_splitter.addWidget(star_pane)
         right_splitter.setStretchFactor(0, 1)
         right_splitter.setStretchFactor(1, 2)
-        right_splitter.setMinimumWidth(280)
-        right_splitter.setMaximumWidth(380)
+        # On a short window the column scrolls instead of squashing the table.
+        right_column = QScrollArea()
+        right_column.setObjectName("rightColumn")
+        right_column.setWidgetResizable(True)
+        right_column.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        right_column.setWidget(right_splitter)
+        right_column.setMinimumWidth(300)
+        right_column.setMaximumWidth(380)
 
         self._splitter.addWidget(left_pane)
         self._splitter.addWidget(self._v_splitter)
-        self._splitter.addWidget(right_splitter)
+        self._splitter.addWidget(right_column)
         self._splitter.setCollapsible(0, False)
         self._splitter.setCollapsible(2, False)
         self._splitter.setStretchFactor(0, 0)
@@ -519,40 +525,6 @@ class MainWindow(QMainWindow):
     def closeEvent(self, event: object) -> None:  # type: ignore[override]
         logging.getLogger("photon").removeHandler(self._status_handler)
         super().closeEvent(event)  # type: ignore[arg-type]
-
-    # ------------------------------------------------------------------
-    # Launch animation
-    # ------------------------------------------------------------------
-
-    def showEvent(self, event: object) -> None:  # type: ignore[override]
-        super().showEvent(event)  # type: ignore[arg-type]
-        self._run_launch_animations()
-
-    def _run_launch_animations(self) -> None:
-        panels = [self._splitter]
-        effects: list[QGraphicsOpacityEffect] = []
-        anims:   list[QPropertyAnimation] = []
-
-        for panel in panels:
-            eff = QGraphicsOpacityEffect(panel)
-            eff.setOpacity(0.0)
-            panel.setGraphicsEffect(eff)
-            effects.append(eff)
-
-            anim = QPropertyAnimation(eff, b"opacity", self)
-            anim.setStartValue(0.0)
-            anim.setEndValue(1.0)
-            anim.setDuration(400)
-            anims.append(anim)
-
-        for anim in anims:
-            QTimer.singleShot(0, anim.start)
-
-        def _cleanup() -> None:
-            for panel in panels:
-                panel.setGraphicsEffect(None)
-
-        QTimer.singleShot(450, _cleanup)
 
     # ------------------------------------------------------------------
     # Settings / diagnostics
