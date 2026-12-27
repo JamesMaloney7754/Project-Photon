@@ -26,7 +26,7 @@ def main() -> None:
     logging.getLogger('matplotlib.font_manager').setLevel(logging.WARNING)
 
     debug_log_path = Path.home() / "photon_debug.log"
-    _file_handler = logging.FileHandler(str(debug_log_path))
+    _file_handler = logging.FileHandler(str(debug_log_path), encoding="utf-8")
     _file_handler.setFormatter(_fmt)
     root_logger.addHandler(_file_handler)
 
