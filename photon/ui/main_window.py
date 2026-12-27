@@ -63,7 +63,7 @@ from photon.ui.photometry_panel import PhotometryPanel
 from photon.ui.pipeline_badge_bar import PipelineBadgeBar
 from photon.ui.session_sidebar import SessionSidebar
 from photon.ui.star_table_widget import StarTableWidget
-from photon.ui.theme import Colors, Typography
+from photon.ui.theme import Colors, Typography, make_transparent
 from photon.workers.alignment_worker import AlignmentWorker
 from photon.workers.comparison_worker import ComparisonWorker
 from photon.workers.fits_worker import FitsLoaderWorker
@@ -199,7 +199,7 @@ class _LogoWidget(QWidget):
         super().__init__(parent)
         text_w = 80
         self.setFixedSize(self._SIZE * 2 + 8 + text_w, 40)
-        self.setStyleSheet("background-color: transparent;")
+        make_transparent(self)
 
     def paintEvent(self, _event: object) -> None:  # type: ignore[override]
         import math
@@ -337,7 +337,7 @@ class MainWindow(QMainWindow):
 
         # ── Main area (8px margins so gradient shows) ─────────────────────
         wrapper = QWidget()
-        wrapper.setStyleSheet("background-color: transparent;")
+        make_transparent(wrapper)
         wl = QVBoxLayout(wrapper)
         wl.setContentsMargins(8, 8, 8, 8)
         wl.setSpacing(0)
@@ -480,7 +480,10 @@ class MainWindow(QMainWindow):
 
         # StarTableWidget signals
         self._star_table.select_target_clicked.connect(
-            lambda: self._canvas.set_interaction_mode("select_target")
+            lambda: self._set_picking("select_target")
+        )
+        self._star_table.add_comparison_clicked.connect(
+            lambda: self._set_picking("select_comparison")
         )
         self._star_table.auto_select_clicked.connect(self._auto_select_comparisons)
         self._star_table.run_photometry_clicked.connect(self._run_photometry)
@@ -490,10 +493,10 @@ class MainWindow(QMainWindow):
 
         # PhotometryPanel (hidden) — photometry result processing
         self._phot_panel.select_target_requested.connect(
-            lambda: self._canvas.set_interaction_mode("select_target")
+            lambda: self._set_picking("select_target")
         )
         self._phot_panel.select_comparison_requested.connect(
-            lambda: self._canvas.set_interaction_mode("select_comparison")
+            lambda: self._set_picking("select_comparison")
         )
         self._phot_panel.auto_select_requested.connect(self._auto_select_comparisons)
         self._phot_panel.run_photometry_requested.connect(self._run_photometry)
@@ -511,6 +514,7 @@ class MainWindow(QMainWindow):
         QShortcut(QKeySequence("Right"),  self).activated.connect(self._next_frame)
         QShortcut(QKeySequence("Space"),  self).activated.connect(self._toggle_play)
         QShortcut(QKeySequence("Ctrl+Q"), self).activated.connect(self.close)
+        QShortcut(QKeySequence("Escape"), self).activated.connect(self._cancel_picking)
 
     def closeEvent(self, event: object) -> None:  # type: ignore[override]
         logging.getLogger("photon").removeHandler(self._status_handler)
@@ -631,9 +635,11 @@ class MainWindow(QMainWindow):
         self._load_generation += 1
         self._star_table.clear_target()
         self._star_table.clear_comparisons()
+        self._star_table.hide_cutout()
         self._phot_panel.clear_target()
         self._phot_panel.clear_comparison_stars()
         self._canvas.clear()
+        self._set_picking("none")
 
         self.session.image_stack = stack
         self.session.headers     = headers
@@ -857,9 +863,9 @@ class MainWindow(QMainWindow):
 
         located = self._locate_click(x, y, index)
         picked = None if located is None else self._to_reference(located, index)
-        self._canvas.set_interaction_mode("none")
         if picked is None:
-            return
+            return  # stay in picking mode so another click can be tried
+        self._set_picking("none")
 
         if mode == "select_target":
             self.session.target_xy = picked
@@ -875,7 +881,32 @@ class MainWindow(QMainWindow):
             self._star_table.set_comparisons(self.session.comparison_xys)
             self._phot_panel.set_comparisons(self.session.comparison_xys)
         self._refresh_overlays()
+        self._show_cutout(picked, "Target" if mode == "select_target" else "Comparison")
         self._warn_if_saturated(picked)
+
+    def _set_picking(self, mode: str) -> None:
+        if mode != "none" and self.session.image_stack is None:
+            self._bottom.set_status("Load images before picking a star.")
+            mode = "none"
+        self._canvas.set_interaction_mode(mode)
+        self._star_table.set_picking(mode)
+        if mode != "none":
+            self._bottom.set_status("Click a star on the image — Esc cancels")
+
+    def _cancel_picking(self) -> None:
+        if self._canvas._interaction_mode != "none":
+            self._set_picking("none")
+            self._bottom.set_status("Selection cancelled")
+
+    def _show_cutout(self, xy: tuple[float, float], title: str) -> None:
+        """Show the zoomed view of a reference-frame position on the current frame."""
+        index = self._current_frame
+        if index != self.session.reference_frame:
+            moved = self.session.alignment.transform([xy], self.session.reference_frame, index)
+            if moved is None:
+                return
+            xy = (float(moved[0][0]), float(moved[0][1]))
+        self._star_table.show_cutout(self.session.image_stack[index], xy, title)
 
     def _fwhm(self, index: int) -> float:
         if self.session.alignment is not None:
@@ -933,6 +964,7 @@ class MainWindow(QMainWindow):
     # ------------------------------------------------------------------
 
     def _on_target_cleared(self) -> None:
+        self._star_table.hide_cutout()
         self.session.target_xy = None
         self.session.comparison_xys = []
         self._star_table.clear_target()

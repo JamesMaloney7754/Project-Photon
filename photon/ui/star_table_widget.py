@@ -25,9 +25,12 @@ from PySide6.QtWidgets import (
 )
 
 from photon.core.settings_manager import get_settings_manager
+from photon.ui.star_cutout import StarCutout
 from photon.ui.theme import Colors, Typography
 
 logger = logging.getLogger(__name__)
+
+_SELECT_TEXT = "Select Target"
 
 
 # ── Dot-column delegate ────────────────────────────────────────────────────────
@@ -74,6 +77,7 @@ class StarTableWidget(QWidget):
     Signals
     -------
     select_target_clicked : Signal()
+    add_comparison_clicked : Signal()
     auto_select_clicked : Signal()
     run_photometry_clicked : Signal()
     row_clicked : Signal(str)
@@ -85,6 +89,7 @@ class StarTableWidget(QWidget):
     """
 
     select_target_clicked:       Signal = Signal()
+    add_comparison_clicked:      Signal = Signal()
     auto_select_clicked:         Signal = Signal()
     run_photometry_clicked:      Signal = Signal()
     row_clicked:                 Signal = Signal(str)
@@ -119,12 +124,26 @@ class StarTableWidget(QWidget):
     # ------------------------------------------------------------------
 
     def _build_top_buttons(self, root: QVBoxLayout) -> None:
+        self._select_target_btn = QPushButton(_SELECT_TEXT)
+        self._select_target_btn.setObjectName("primary")
+        self._select_target_btn.setCheckable(True)
+        self._select_target_btn.setMinimumHeight(40)
+        self._select_target_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        # The window decides the checked state; a click only asks.
+        self._select_target_btn.clicked.connect(self.select_target_clicked)
+        root.addWidget(self._select_target_btn)
+
+        self._cutout = StarCutout()
+        root.addWidget(self._cutout)
+
         row = QHBoxLayout()
         row.setSpacing(6)
 
-        self._select_target_btn = QPushButton("Select Target")
-        self._select_target_btn.clicked.connect(self.select_target_clicked)
-        row.addWidget(self._select_target_btn)
+        self._add_comp_btn = QPushButton("Add comp")
+        self._add_comp_btn.setFlat(True)
+        self._add_comp_btn.setToolTip("Pick a comparison star by clicking the image")
+        self._add_comp_btn.clicked.connect(self.add_comparison_clicked)
+        row.addWidget(self._add_comp_btn)
 
         self._auto_btn = QPushButton("Auto-select")
         self._auto_btn.setFlat(True)
@@ -142,6 +161,10 @@ class StarTableWidget(QWidget):
         clear_c_btn.setFixedHeight(28)
         clear_c_btn.clicked.connect(self.comparisons_clear_requested)
         row.addWidget(clear_c_btn)
+
+        for button in (self._add_comp_btn, self._auto_btn, clear_t_btn, clear_c_btn):
+            button.setFixedHeight(28)
+            button.setStyleSheet("QPushButton { padding: 2px 4px; }")
 
         root.addLayout(row)
 
@@ -245,6 +268,21 @@ class StarTableWidget(QWidget):
     # ------------------------------------------------------------------
     # Public API
     # ------------------------------------------------------------------
+
+    def set_picking(self, mode: str) -> None:
+        """Show that a star is being picked (``"none"`` when it is not)."""
+        picking = mode == "select_target"
+        self._select_target_btn.setChecked(picking)
+        self._select_target_btn.setText(
+            "Click a star on the image" if picking else _SELECT_TEXT
+        )
+
+    def show_cutout(self, image: object, xy: tuple[float, float], title: str) -> None:
+        """Show a zoomed view of the star at *xy* in *image*."""
+        self._cutout.show_star(image, xy, title)
+
+    def hide_cutout(self) -> None:
+        self._cutout.clear()
 
     def populate_detected(self, count: int) -> None:
         """Update the subtitle with the detection count."""

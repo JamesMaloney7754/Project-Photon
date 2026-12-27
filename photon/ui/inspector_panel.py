@@ -27,7 +27,7 @@ from PySide6.QtWidgets import (
 
 from PySide6.QtCore import Signal as _Signal
 from photon.ui.glass_panel import GlassPanel
-from photon.ui.theme import Colors, Typography
+from photon.ui.theme import Colors, Typography, make_transparent
 
 logger = logging.getLogger(__name__)
 
@@ -296,7 +296,7 @@ class InspectorPanel(GlassPanel):
         root.addSpacing(8)
 
         self._stack = QStackedWidget()
-        self._stack.setStyleSheet("background-color: transparent;")
+        make_transparent(self._stack)
         root.addWidget(self._stack, 1)
 
         self._stack.addWidget(self._build_page0())
@@ -315,7 +315,7 @@ class InspectorPanel(GlassPanel):
     def _build_page0(self) -> QScrollArea:
         """File info page."""
         w = QWidget()
-        w.setStyleSheet("background-color: transparent;")
+        make_transparent(w)
         layout = QVBoxLayout(w)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
@@ -339,7 +339,7 @@ class InspectorPanel(GlassPanel):
     def _build_page1(self) -> QScrollArea:
         """Plate solution page."""
         w = QWidget()
-        w.setStyleSheet("background-color: transparent;")
+        make_transparent(w)
         layout = QVBoxLayout(w)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
@@ -552,7 +552,7 @@ class InspectorPanel(GlassPanel):
     def _build_page2(self) -> QScrollArea:
         """Photometry page."""
         w = QWidget()
-        w.setStyleSheet("background-color: transparent;")
+        make_transparent(w)
         layout = QVBoxLayout(w)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
@@ -578,7 +578,7 @@ class InspectorPanel(GlassPanel):
     def _build_page3(self) -> QScrollArea:
         """Transit parameters page."""
         w = QWidget()
-        w.setStyleSheet("background-color: transparent;")
+        make_transparent(w)
         layout = QVBoxLayout(w)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)

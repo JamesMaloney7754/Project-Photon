@@ -27,6 +27,7 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import (
     QApplication,
     QGraphicsOpacityEffect,
+    QLabel,
     QSizePolicy,
     QStackedWidget,
     QVBoxLayout,
@@ -234,6 +235,11 @@ class FitsCanvas(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.addWidget(self._stack)
+
+        self._hint = QLabel(self)
+        self._hint.setObjectName("pickHint")
+        self._hint.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self._hint.hide()
 
         # ── FIT reset button (floating overlay, bottom-right) ─────────────
         from PySide6.QtWidgets import QPushButton as _QPushButton
@@ -792,6 +798,13 @@ class FitsCanvas(QWidget):
             One of ``"none"``, ``"select_target"``, ``"select_comparison"``.
         """
         self._interaction_mode = mode
+        picking = mode in ("select_target", "select_comparison")
+        if picking:
+            self._hint.setText("Click a star on the image  ·  Esc to cancel")
+            self._hint.adjustSize()
+            self._position_hint()
+            self._hint.raise_()
+        self._hint.setVisible(picking)
         if mode in ("select_target", "select_comparison"):
             self._mpl_canvas.setCursor(Qt.CursorShape.CrossCursor)
         else:
@@ -955,6 +968,10 @@ class FitsCanvas(QWidget):
         super().resizeEvent(event)
         self._resize_timer.start()  # restarts on each resize; fires once idle
         self._position_fit_btn()
+        self._position_hint()
+
+    def _position_hint(self) -> None:
+        self._hint.move(max(0, (self.width() - self._hint.width()) // 2), 10)
 
     def _position_fit_btn(self) -> None:
         """Place the FIT button 8px from the bottom-right corner."""

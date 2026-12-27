@@ -7,7 +7,7 @@ from PySide6.QtWidgets import QGridLayout, QHBoxLayout, QPushButton, QWidget
 
 from photon.ui.big_stat_widget import BigStatWidget
 from photon.ui.cockpit_pane import CockpitPane
-from photon.ui.theme import Colors
+from photon.ui.theme import Colors, make_transparent
 
 
 class MetricsPane(CockpitPane):
@@ -40,7 +40,7 @@ class MetricsPane(CockpitPane):
 
         # ── Content: 3×2 grid of BigStatWidgets ──────────────────────────
         content = QWidget()
-        content.setStyleSheet("background-color: transparent;")
+        make_transparent(content)
         grid = QGridLayout(content)
         grid.setContentsMargins(16, 12, 16, 16)
         grid.setHorizontalSpacing(18)

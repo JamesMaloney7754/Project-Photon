@@ -20,7 +20,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from photon.ui.theme import Colors, Typography
+from photon.ui.theme import Colors, Typography, make_transparent
 
 # Dot diameter in pixels
 _DOT_D = 6
@@ -125,7 +125,7 @@ class BottomBarWidget(QWidget):
 
         # ── Center: frame scrubber ────────────────────────────
         self._scrubber_section = QWidget()
-        self._scrubber_section.setStyleSheet("background-color: transparent;")
+        make_transparent(self._scrubber_section)
         sc_layout = QHBoxLayout(self._scrubber_section)
         sc_layout.setContentsMargins(0, 0, 0, 0)
         sc_layout.setSpacing(6)

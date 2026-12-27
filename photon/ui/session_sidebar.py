@@ -22,7 +22,7 @@ from PySide6.QtWidgets import (
 )
 
 from photon.ui.glass_panel import GlassPanel
-from photon.ui.theme import Colors, Typography
+from photon.ui.theme import Colors, Typography, make_transparent
 
 logger = logging.getLogger(__name__)
 
@@ -198,7 +198,7 @@ class SessionSidebar(GlassPanel):
 
         # ── Header row: dot + "Session" + "+" button ────────────────
         header_row = QWidget()
-        header_row.setStyleSheet("background-color: transparent;")
+        make_transparent(header_row)
         hrow_layout = QHBoxLayout(header_row)
         hrow_layout.setContentsMargins(12, 0, 8, 0)
         hrow_layout.setSpacing(6)
@@ -265,7 +265,7 @@ class SessionSidebar(GlassPanel):
 
         # ── Metadata stat cards (2-column grid) ─────────────────────
         meta_container = QWidget()
-        meta_container.setStyleSheet("background-color: transparent;")
+        make_transparent(meta_container)
         meta_grid = QGridLayout(meta_container)
         meta_grid.setContentsMargins(10, 4, 10, 4)
         meta_grid.setHorizontalSpacing(6)
@@ -290,7 +290,7 @@ class SessionSidebar(GlassPanel):
 
         # ── Open Sequence button ──────────────────────────────────
         btn_container = QWidget()
-        btn_container.setStyleSheet("background-color: transparent;")
+        make_transparent(btn_container)
         btn_layout = QHBoxLayout(btn_container)
         btn_layout.setContentsMargins(10, 0, 10, 0)
 

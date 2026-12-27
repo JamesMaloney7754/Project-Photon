@@ -6,7 +6,7 @@ from PySide6.QtCore import Property, QPropertyAnimation, Qt
 from PySide6.QtGui import QColor, QFont, QPainter, QPen
 from PySide6.QtWidgets import QHBoxLayout, QSizePolicy, QVBoxLayout, QWidget
 
-from photon.ui.theme import Colors, Typography
+from photon.ui.theme import Colors, Typography, make_transparent
 
 
 class CockpitPane(QWidget):
@@ -73,7 +73,7 @@ class CockpitPane(QWidget):
 
         # ── Content placeholder ──────────────────────────────────────────
         self._content_wrapper = QWidget()
-        self._content_wrapper.setStyleSheet("background-color: transparent;")
+        make_transparent(self._content_wrapper)
         self._content_layout = QVBoxLayout(self._content_wrapper)
         self._content_layout.setContentsMargins(0, 0, 0, 0)
         self._content_layout.setSpacing(0)

@@ -8,7 +8,7 @@ outside of this file.
 from __future__ import annotations
 
 from PySide6.QtGui import QFont
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QWidget
 
 
 class Colors:
@@ -99,6 +99,15 @@ class Typography:
     SIZE_2XL  = 22
 
 
+def make_transparent(widget: QWidget) -> None:
+    """Give *widget* a transparent background without restyling its children.
+
+    A selector-less style sheet would cascade to every descendant and override
+    the application theme, so a property selector in the theme is used.
+    """
+    widget.setProperty("transparent", True)
+
+
 def build_stylesheet() -> str:
     """Return the complete Qt stylesheet for the Cockpit theme."""
     C = Colors
@@ -112,6 +121,37 @@ QMainWindow, QWidget {{
     font-family: Inter, "Segoe UI Variable", "Segoe UI", sans-serif;
     font-size: {T.SIZE_BASE}px;
     border: none;
+}}
+
+QWidget[transparent="true"] {{
+    background-color: transparent;
+}}
+
+QLabel#pickHint {{
+    background-color: {C.BG_PANEL};
+    color: {C.FG};
+    border: 2px solid {C.AMBER};
+    border-radius: 6px;
+    padding: 6px 12px;
+    font-size: {T.SIZE_LG}px;
+}}
+
+/* ── Primary action ───────────────────────────────────────────────── */
+QPushButton#primary {{
+    background-color: {C.ACCENT};
+    color: {C.FG};
+    border: 2px solid {C.DANGER};
+    border-radius: 6px;
+    font-size: {T.SIZE_LG}px;
+    font-weight: {T.WEIGHT_BOLD};
+    padding: 8px 16px;
+}}
+QPushButton#primary:hover {{
+    background-color: {C.DANGER};
+}}
+QPushButton#primary:checked {{
+    background-color: {C.ACCENT_DIM};
+    border-color: {C.AMBER};
 }}
 
 /* ── Glass / cockpit pane ─────────────────────────────────────────── */

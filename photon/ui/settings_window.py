@@ -30,7 +30,7 @@ from PySide6.QtWidgets import (
 )
 
 from photon.core.settings_manager import get_settings_manager
-from photon.ui.theme import Colors, Typography
+from photon.ui.theme import Colors, Typography, make_transparent
 
 logger = logging.getLogger(__name__)
 
@@ -48,7 +48,7 @@ class _CategoryList(QWidget):
         self._items = _CAT_NAMES
         self._dots  = _CAT_COLORS
         self._callback: object = None
-        self.setStyleSheet("background-color: transparent;")
+        make_transparent(self)
 
     def set_callback(self, fn: object) -> None:
         self._callback = fn  # type: ignore[assignment]
@@ -353,7 +353,7 @@ class SettingsWindow(QDialog):
         self._astap_autodetect_btn.clicked.connect(self._autodetect_astap)
         astap_test_row.addWidget(self._astap_autodetect_btn)
         self._astap_test_lbl = QLabel()
-        self._astap_test_lbl.setStyleSheet("background-color: transparent;")
+        make_transparent(self._astap_test_lbl)
         self._astap_test_lbl.setVisible(False)
         astap_test_row.addWidget(self._astap_test_lbl)
         astap_test_row.addStretch()
@@ -395,7 +395,7 @@ class SettingsWindow(QDialog):
         self._test_btn.clicked.connect(self._test_local_solver)
         test_row.addWidget(self._test_btn)
         self._test_result_lbl = QLabel()
-        self._test_result_lbl.setStyleSheet("background-color: transparent;")
+        make_transparent(self._test_result_lbl)
         self._test_result_lbl.setVisible(False)
         test_row.addWidget(self._test_result_lbl)
         test_row.addStretch()
