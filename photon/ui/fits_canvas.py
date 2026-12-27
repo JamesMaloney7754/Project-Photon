@@ -986,12 +986,14 @@ class FitsCanvas(QWidget):
             self.update()
             event.acceptProposedAction()
         else:
+            logger.warning("No .fits or .fit files in what was dropped.")
             event.ignore()
 
     def dragMoveEvent(self, event: Any) -> None:
         if event.mimeData().hasUrls():
             event.acceptProposedAction()
         else:
+            logger.warning("No .fits or .fit files in what was dropped.")
             event.ignore()
 
     def dragLeaveEvent(self, event: Any) -> None:
@@ -1006,17 +1008,16 @@ class FitsCanvas(QWidget):
         paths: list[Path] = []
         for url in event.mimeData().urls():
             p = Path(url.toLocalFile())
-            if p.is_dir():
-                paths.extend(p.rglob("*.fits"))
-                paths.extend(p.rglob("*.fit"))
-            elif p.suffix.lower() in (".fits", ".fit"):
-                paths.append(p)
+            candidates = p.rglob("*") if p.is_dir() else [p]
+            # Compare suffixes so that .FITS and .FIT are found too.
+            paths.extend(c for c in candidates if c.suffix.lower() in (".fits", ".fit"))
 
         paths = sorted(set(paths))
         if paths:
             self.files_dropped.emit(paths)
             event.acceptProposedAction()
         else:
+            logger.warning("No .fits or .fit files in what was dropped.")
             event.ignore()
 
     def paintEvent(self, event: Any) -> None:  # type: ignore[override]
