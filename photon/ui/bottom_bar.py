@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from PySide6.QtCore import (
     Property,
-    QEasingCurve,
     QPropertyAnimation,
     Qt,
     Signal,
@@ -27,7 +26,7 @@ _DOT_D = 6
 
 
 class _PulseDot(QWidget):
-    """A small circle that pulses between full and dim opacity.
+    """A small status circle.
 
     Parameters
     ----------
@@ -35,29 +34,12 @@ class _PulseDot(QWidget):
         Optional parent widget.
     """
 
-    def _get_dot_alpha(self) -> int:
-        return self._alpha
-
-    def _set_dot_alpha(self, value: int) -> None:
-        self._alpha = value
-        self.update()
-
-    dot_alpha = Property(int, _get_dot_alpha, _set_dot_alpha)
-
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setFixedSize(_DOT_D + 4, _DOT_D + 4)
-        self._alpha: int = 255
         self._loaded: bool = False
         self._warning: bool = False
 
-        self._anim = QPropertyAnimation(self, b"dot_alpha", self)
-        self._anim.setStartValue(255)
-        self._anim.setEndValue(100)
-        self._anim.setDuration(1500)
-        self._anim.setLoopCount(-1)
-        self._anim.setEasingCurve(QEasingCurve.Type.SineCurve)
-        self._anim.start()
 
     def set_loaded(self, loaded: bool) -> None:
         """Switch dot color between success-green (loaded) and grey (empty)."""
@@ -73,11 +55,11 @@ class _PulseDot(QWidget):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         if self._warning:
-            color = QColor(245, 158, 11, self._alpha)  # Colors.GOLD amber
+            color = QColor(245, 158, 11, 255)  # Colors.GOLD amber
         elif self._loaded:
-            color = QColor(16, 185, 129, self._alpha)  # Colors.SUCCESS
+            color = QColor(16, 185, 129, 255)  # Colors.SUCCESS
         else:
-            color = QColor(45, 63, 92, self._alpha)    # Colors.TEXT_DISABLED
+            color = QColor(45, 63, 92, 255)    # Colors.TEXT_DISABLED
         painter.setPen(Qt.PenStyle.NoPen)
         painter.setBrush(color)
         painter.drawEllipse(2, 2, _DOT_D, _DOT_D)
@@ -87,7 +69,7 @@ class _PulseDot(QWidget):
 class BottomBarWidget(QWidget):
     """Thin bar at the bottom of the main window.
 
-    Contains (left-to-right): a pulsing status dot + message label,
+    Contains (left-to-right): a status dot + message label,
     a center frame scrubber section, and a right-side progress bar.
 
     Signals
@@ -110,7 +92,7 @@ class BottomBarWidget(QWidget):
         layout.setContentsMargins(14, 0, 14, 0)
         layout.setSpacing(8)
 
-        # ── Left: pulsing dot + status label ─────────────────────
+        # ── Left: status dot + status label ─────────────────────
         self._dot = _PulseDot(self)
         layout.addWidget(self._dot, 0, Qt.AlignmentFlag.AlignVCenter)
 
@@ -259,7 +241,7 @@ class BottomBarWidget(QWidget):
         self._scrubber_section.setEnabled(n_frames > 0)
 
     def set_dot_warning(self, warning: bool) -> None:
-        """Set the pulsing dot to amber warning color."""
+        """Set the status dot to amber warning color."""
         self._dot.set_warning(warning)
 
     def set_frame(self, index: int) -> None:

@@ -1,9 +1,8 @@
-"""FITS image display canvas with drag-and-drop, scan shimmer, and drag hover."""
+"""FITS image display canvas with drag-and-drop and drag hover."""
 
 from __future__ import annotations
 
 import logging
-import math
 from pathlib import Path
 from typing import Any
 
@@ -20,7 +19,6 @@ from PySide6.QtCore import (
 from PySide6.QtGui import (
     QColor,
     QFont,
-    QLinearGradient,
     QPainter,
     QPen,
 )
@@ -46,21 +44,11 @@ _PIXELS_PER_NOTCH = 60.0    # trackpad travel equal to one mouse-wheel notch
 
 
 class _EmptyStateWidget(QWidget):
-    """Paints a drop-zone placeholder with an animated scan shimmer."""
+    """Paints a drop-zone placeholder."""
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setStyleSheet(f"background-color: {Colors.CANVAS_BG};")
-
-        self._scan_offset: float = 0.0
-        self._scan_timer = QTimer(self)
-        self._scan_timer.setInterval(50)
-        self._scan_timer.timeout.connect(self._tick_scan)
-        self._scan_timer.start()
-
-    def _tick_scan(self) -> None:
-        self._scan_offset = (self._scan_offset + 0.005) % 1.0
-        self.update()
 
     def paintEvent(self, _event: object) -> None:  # type: ignore[override]
         painter = QPainter(self)
@@ -77,27 +65,6 @@ class _EmptyStateWidget(QWidget):
         painter.setPen(pen)
         painter.setBrush(Qt.BrushStyle.NoBrush)
         painter.drawRoundedRect(rect, 12, 12)
-
-        # ── Scan shimmer band ─────────────────────────────────────────
-        diag = math.sqrt(w * w + h * h)
-        band_w = diag * 0.30
-        t = self._scan_offset
-        # Band centre moves from (-band_w) to (diag + band_w) along diagonal
-        band_centre = (t * (diag + band_w * 2)) - band_w
-        # Gradient perpendicular to top-left→bottom-right diagonal
-        gx0 = band_centre - band_w / 2
-        gy0 = 0.0
-        gx1 = band_centre + band_w / 2
-        gy1 = float(h)
-        shimmer = QLinearGradient(gx0, gy0, gx1, gy1)
-        shimmer.setColorAt(0.0, QColor(0, 0, 0, 0))
-        shimmer.setColorAt(0.5, QColor(220, 38, 38, 15))   # VIOLET faint
-        shimmer.setColorAt(1.0, QColor(0, 0, 0, 0))
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(shimmer)
-        painter.setClipRect(rect)
-        painter.drawRect(0, 0, w, h)
-        painter.setClipping(False)
 
         # Centre of the drop zone
         cx = w // 2
@@ -160,7 +127,7 @@ class _EmptyStateWidget(QWidget):
 class FitsCanvas(QWidget):
     """Embeds a Matplotlib figure for interactive FITS image display.
 
-    When no image is loaded, an animated empty-state drop-zone is shown.
+    When no image is loaded, an empty-state drop-zone is shown.
     When files are dragged over the widget, a violet overlay appears.
     When files are dropped, :attr:`files_dropped` is emitted.
 
