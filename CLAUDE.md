@@ -80,6 +80,8 @@ transit parameters — all within a single PySide6 GUI.
 | `photon/core/plate_solver.py` | Abstract `PlateSolver` interface; `ASTAPSolver`, `LocalAstrometrySolver`, `AstrometryNetSolver` implementations; `get_solver()` factory. |
 | `photon/core/catalog.py` | SIMBAD, Gaia DR3, and VSX catalog query functions. |
 | `photon/core/photometry.py` | Aperture photometry using `photutils`. |
+| `photon/core/star_detector.py` | FWHM estimation, star detection, comparison candidate filtering. |
+| `photon/core/tracking.py` | Frame-to-frame star matching (`astroalign`), aperture tracking, comparison screening. Never resamples pixels. |
 | `photon/core/transit.py` | Transit parameter extraction from detrended light curves. |
 | `photon/ui/main_window.py` | `QMainWindow` subclass; owns `PhotonSession`; orchestrates workers and panels. |
 | `photon/ui/background_widget.py` | `BackgroundWidget` — radial gradient deep space background; central widget of MainWindow. |
@@ -89,11 +91,27 @@ transit parameters — all within a single PySide6 GUI.
 | `photon/ui/transit_panel.py` | Placeholder `QWidget` for transit model fit display. |
 | `photon/workers/base_worker.py` | `BaseWorker(QRunnable)` with `WorkerSignals`; subclass for every async task. |
 | `photon/workers/fits_worker.py` | Off-thread worker that calls `fits_loader.load_fits`. |
+| `photon/workers/alignment_worker.py` | Off-thread `tracking.align_stack` with progress. |
+| `photon/workers/comparison_worker.py` | Off-thread `tracking.screen_comparisons`. |
 | `photon/utils/stretch.py` | `astropy.visualization` stretch/interval helpers for display normalisation. |
 | `tests/conftest.py` | pytest fixtures: synthetic FITS, WCS FITS, cached remote sample. |
 | `tests/test_fits_loader.py` | Full test coverage for `fits_loader` happy paths and error cases. |
 | `tests/test_session.py` | Placeholder for `PhotonSession` tests. |
 | `tests/test_photometry.py` | Placeholder for `photometry` tests. |
+
+---
+
+## Measurement Conventions
+
+- **Times** are mid-exposure (start + `EXPTIME`/2) in UTC.  Offsets in `DATE-OBS`
+  are converted.  If times cannot be read the user is told and the light curve
+  uses frame number.
+- **Positions** (`target_xy`, `comparison_xys`) are pixels on
+  `session.reference_frame`.  Use `session.alignment` to carry them to another frame.
+- **No silent failures.**  Warnings and errors from `photon.*` loggers appear in the
+  status bar, so log at `WARNING` anything the user must know.
+- **Workers:** connect results with any callable; `BaseWorker` keeps its signals
+  alive until queued results are delivered.
 
 ---
 
