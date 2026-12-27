@@ -330,8 +330,8 @@ class SessionSidebar(GlassPanel):
                     from photon.core.fits_loader import get_observation_times
                     t = get_observation_times([header])
                     time_str = t[0].isot if len(t) > 0 else ""
-                except Exception:
-                    pass
+                except ValueError as exc:
+                    logger.debug("No time for frame %d: %s", i, exc)
 
                 secondary = f"Frame {i}" + (f"  ·  {time_str}" if time_str else "")
                 item = QListWidgetItem(path.name)
@@ -358,8 +358,8 @@ class SessionSidebar(GlassPanel):
                     date_str = times[0].isot[:10]
                 elif len(times) > 1:
                     date_str = times[0].isot[:10]
-            except Exception:
-                pass
+            except ValueError as exc:
+                logger.warning("Observation date could not be read: %s", exc)
             self._stat_date.set_value(date_str)
 
             sky_str = "—"
@@ -369,8 +369,8 @@ class SessionSidebar(GlassPanel):
                     session.fits_paths, session.image_stack, headers
                 )
                 sky_str = f"{summary['median_sky']:.1f}"
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.warning("Sky level could not be measured: %s", exc)
             self._stat_sky.set_value(sky_str)
 
     def clear(self) -> None:

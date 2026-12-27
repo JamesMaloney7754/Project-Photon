@@ -9,12 +9,14 @@ thread.
 from __future__ import annotations
 
 import logging
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from pathlib import Path
 
 import numpy as np
 from astropy.io import fits
 from astropy.stats import sigma_clipped_stats
-from astropy.time import Time
+from astropy.time import Time, TimeDelta
 
 logger = logging.getLogger(__name__)
 
@@ -118,11 +120,76 @@ def _extract_image_and_header(hdul: fits.HDUList) -> tuple[np.ndarray, fits.Head
     raise ValueError("No 2-D image data found in any HDU.")
 
 
-def get_observation_times(headers: list) -> Time:
-    """Extract observation timestamps from a list of FITS headers.
+@dataclass
+class ObservationTimes:
+    """Mid-exposure times for a sequence, plus anything the user should know.
 
-    Tries the following keywords in order: ``DATE-OBS``, ``JD``, ``MJD``.
-    The first keyword found in the first header is used for all frames.
+    Attributes
+    ----------
+    times : astropy.time.Time
+        Mid-exposure time of each frame, UTC.
+    warnings : list[str]
+        Human-readable caveats, e.g. frames without an exposure time.
+    """
+
+    times: Time
+    warnings: list[str] = field(default_factory=list)
+
+
+def parse_date_obs(value: str, time_value: str | None = None) -> datetime:
+    """Parse a FITS ``DATE-OBS`` string into a naive UTC ``datetime``.
+
+    Parameters
+    ----------
+    value : str
+        ISO 8601 date-time, with an optional ``Z`` or ``+HHMM`` / ``+HH:MM``
+        offset.  A value without an offset is taken to be UTC, as the FITS
+        standard specifies.
+    time_value : str or None
+        ``TIME-OBS`` string, used when *value* holds only a date.
+
+    Returns
+    -------
+    datetime
+        Naive ``datetime`` in UTC.
+
+    Raises
+    ------
+    ValueError
+        If the string cannot be parsed or has no time of day.
+    """
+    text = str(value).strip()
+    if "T" not in text and " " not in text:
+        if not time_value:
+            raise ValueError(f"DATE-OBS {text!r} has no time of day and there is no TIME-OBS.")
+        text = f"{text}T{str(time_value).strip()}"
+    parsed = datetime.fromisoformat(text)
+    if parsed.tzinfo is not None:
+        parsed = parsed.astimezone(timezone.utc).replace(tzinfo=None)
+    return parsed
+
+
+def _exposure_seconds(header: fits.Header) -> float | None:
+    """Return the exposure time in seconds, or ``None`` if it is not recorded."""
+    for key in ("EXPTIME", "EXPOSURE"):
+        value = header.get(key)
+        if value is None:
+            continue
+        try:
+            seconds = float(value)
+        except (TypeError, ValueError):
+            logger.debug("Unreadable %s value %r", key, value)
+            continue
+        if seconds >= 0:
+            return seconds
+    return None
+
+
+def read_observation_times(headers: list) -> ObservationTimes:
+    """Read the mid-exposure time (start + exposure / 2) of every frame.
+
+    The first of ``DATE-OBS``, ``JD`` and ``MJD`` present in the first header
+    is used for all frames.  Each is taken to mark the start of the exposure.
 
     Parameters
     ----------
@@ -131,51 +198,56 @@ def get_observation_times(headers: list) -> Time:
 
     Returns
     -------
-    astropy.time.Time
-        Time array with one element per frame, in UTC scale.
+    ObservationTimes
+        Times in UTC and any warnings.
 
     Raises
     ------
     ValueError
-        If no recognised time keyword is found in any header.
+        If no recognised time keyword is found, or a frame's value is missing
+        or unreadable.
     """
     if not headers:
         raise ValueError("headers list is empty.")
 
-    time_values: list[float | str] = []
-    time_format: str | None = None
-    time_scale: str = "utc"
+    keyword = next((k for k in ("DATE-OBS", "JD", "MJD") if k in headers[0]), None)
+    if keyword is None:
+        raise ValueError("No recognised time keyword (DATE-OBS, JD, MJD) found in headers.")
 
-    # Determine which keyword is available using the first header
-    first = headers[0]
-    if "DATE-OBS" in first:
-        time_format = "isot"
-        for h in headers:
-            value = h.get("DATE-OBS", "")
-            if not value:
-                raise ValueError("DATE-OBS keyword is missing or empty in one or more headers.")
-            time_values.append(value)
-    elif "JD" in first:
-        time_format = "jd"
-        time_scale = "utc"
-        for h in headers:
-            if "JD" not in h:
-                raise ValueError("JD keyword is missing in one or more headers.")
-            time_values.append(float(h["JD"]))
-    elif "MJD" in first:
-        time_format = "mjd"
-        time_scale = "utc"
-        for h in headers:
-            if "MJD" not in h:
-                raise ValueError("MJD keyword is missing in one or more headers.")
-            time_values.append(float(h["MJD"]))
-    else:
-        raise ValueError(
-            "No recognised time keyword (DATE-OBS, JD, MJD) found in headers."
+    values: list = []
+    for index, header in enumerate(headers):
+        raw = header.get(keyword)
+        if raw is None or raw == "":
+            raise ValueError(f"{keyword} is missing or empty in frame {index + 1}.")
+        try:
+            if keyword == "DATE-OBS":
+                values.append(parse_date_obs(raw, header.get("TIME-OBS")))
+            else:
+                values.append(float(raw))
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"Unreadable {keyword} in frame {index + 1}: {exc}") from exc
+
+    time_format = {"DATE-OBS": "datetime", "JD": "jd", "MJD": "mjd"}[keyword]
+    start = Time(values, format=time_format, scale="utc")
+
+    exposures = [_exposure_seconds(h) for h in headers]
+    half = np.array([0.0 if e is None else e / 2.0 for e in exposures])
+    warnings: list[str] = []
+    missing = sum(e is None for e in exposures)
+    if missing:
+        warnings.append(
+            f"{missing} frame(s) have no EXPTIME; their times mark the exposure start."
         )
 
-    logger.debug("Parsed %d timestamps using keyword format=%s", len(time_values), time_format)
-    return Time(time_values, format=time_format, scale=time_scale)
+    mid = start + TimeDelta(half, format="sec")
+    mid.format = "isot"
+    logger.debug("Read %d timestamps from %s", len(values), keyword)
+    return ObservationTimes(times=mid, warnings=warnings)
+
+
+def get_observation_times(headers: list) -> Time:
+    """Return only the mid-exposure times; see :func:`read_observation_times`."""
+    return read_observation_times(headers).times
 
 
 def summarize_sequence(paths: list[Path], stack: np.ndarray, headers: list) -> dict:
@@ -221,8 +293,8 @@ def summarize_sequence(paths: list[Path], stack: np.ndarray, headers: list) -> d
             date_range = times[0].isot
         else:
             date_range = f"{times[0].isot} → {times[-1].isot}"
-    except ValueError:
-        pass
+    except ValueError as exc:
+        logger.warning("Observation times could not be read: %s", exc)
 
     # Sigma-clipped background estimate from first frame
     _, median, _ = sigma_clipped_stats(stack[0], sigma=3.0)

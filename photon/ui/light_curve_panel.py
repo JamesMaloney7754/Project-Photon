@@ -7,7 +7,9 @@ from pathlib import Path
 from typing import Any, Optional
 
 import numpy as np
+from astropy.time import Time
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg as FigureCanvas
+from matplotlib.dates import AutoDateLocator, DateFormatter, date2num
 from matplotlib.figure import Figure
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
@@ -68,7 +70,15 @@ class LightCurvePanel(GlassPanel):
             f"background-color: transparent;"
         )
         hdr.addWidget(title_lbl)
-        hdr.addStretch()
+
+        self._note_lbl = QLabel("")
+        self._note_lbl.setStyleSheet(
+            f"color: {Colors.WARNING};"
+            f"font-size: {Typography.SIZE_SM}px;"
+            f"background-color: transparent;"
+        )
+        self._note_lbl.setWordWrap(True)
+        hdr.addWidget(self._note_lbl, 1)
 
         self._rms_lbl = QLabel("RMS: —")
         self._rms_lbl.setStyleSheet(
@@ -140,7 +150,7 @@ class LightCurvePanel(GlassPanel):
         )
         for spine in ax.spines.values():
             spine.set_edgecolor(Colors.BORDER)
-        ax.set_xlabel("Frame Index", color=Colors.TEXT_SECONDARY, fontsize=Typography.SIZE_XS)
+        ax.set_xlabel("Frame number", color=Colors.TEXT_SECONDARY, fontsize=Typography.SIZE_XS)
         ax.set_ylabel("Differential Magnitude", color=Colors.TEXT_SECONDARY,
                       fontsize=Typography.SIZE_XS)
         ax.yaxis.set_inverted(True)
@@ -151,7 +161,7 @@ class LightCurvePanel(GlassPanel):
     # Public API
     # ------------------------------------------------------------------
 
-    def update_light_curve(self, light_curve: Any) -> None:
+    def update_light_curve(self, light_curve: Any, note: str = "") -> None:
         """Render a new light curve with a 200 ms fade-in animation.
 
         Parameters
@@ -159,17 +169,20 @@ class LightCurvePanel(GlassPanel):
         light_curve : astropy.table.Table
             Table with columns ``time``, ``mag``, ``mag_err``, ``flagged``,
             ``frame_index``.
+        note : str
+            Caveat to show beside the title, e.g. why times are unavailable.
         """
         from matplotlib.animation import FuncAnimation
 
         self._light_curve = light_curve
+        self._note_lbl.setText(note)
 
         # Stop any previous fade animation so it doesn't fight the new one.
         if self._fade_anim is not None:
             try:
                 self._fade_anim.event_source.stop()
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.debug("No running fade to stop: %s", exc)
             self._fade_anim = None
 
         self._replot()
@@ -225,6 +238,13 @@ class LightCurvePanel(GlassPanel):
     # Private plotting
     # ------------------------------------------------------------------
 
+    def _x_axis(self) -> tuple[np.ndarray, str]:
+        """Return the x values and axis label: UTC when times exist, else frame number."""
+        times = self._light_curve["time"]
+        if isinstance(times, Time):
+            return np.asarray(date2num(times.utc.datetime), dtype=float), "Time (UTC)"
+        return np.asarray(self._light_curve["frame_index"], dtype=float), "Frame number"
+
     def _replot(self) -> None:
         """Replot the light curve from the stored table."""
         if self._light_curve is None:
@@ -237,7 +257,12 @@ class LightCurvePanel(GlassPanel):
         self._setup_axes()
 
         lc = self._light_curve
-        times   = np.asarray(lc["frame_index"], dtype=float)
+        times, x_label = self._x_axis()
+        ax.set_xlabel(x_label, color=Colors.TEXT_SECONDARY, fontsize=Typography.SIZE_XS)
+        if x_label.startswith("Time"):
+            locator = AutoDateLocator()
+            ax.xaxis.set_major_locator(locator)
+            ax.xaxis.set_major_formatter(DateFormatter("%H:%M"))
         mags    = np.asarray(lc["mag"], dtype=float)
         flags   = np.asarray(lc["flagged"], dtype=bool)
         good    = ~flags
@@ -288,7 +313,7 @@ class LightCurvePanel(GlassPanel):
 
         import numpy as np
         lc = self._light_curve
-        times = np.asarray(lc["frame_index"], dtype=float)
+        times, _ = self._x_axis()
         mags  = np.asarray(lc["mag"], dtype=float)
         flags = np.asarray(lc["flagged"], dtype=bool)
 
@@ -325,7 +350,7 @@ class LightCurvePanel(GlassPanel):
 
         import numpy as np
         lc = self._light_curve
-        times = np.asarray(lc["frame_index"], dtype=float)
+        times, _ = self._x_axis()
         mags  = np.asarray(lc["mag"], dtype=float)
 
         ax = self._ax
@@ -348,7 +373,9 @@ class LightCurvePanel(GlassPanel):
         frame_no = int(lc["frame_index"][idx])
         snr_val  = ""
 
-        ann_text = f"Frame {frame_no}\nMag: {mag_val:.4f}"
+        when = lc["time"][idx]
+        clock = f"\n{when.utc.strftime('%H:%M:%S')} UT" if isinstance(when, Time) else ""
+        ann_text = f"Frame {frame_no}{clock}\nMag: {mag_val:.4f}"
         if self._hover_annotation is None:
             self._hover_annotation = ax.annotate(
                 ann_text,

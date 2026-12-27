@@ -5,7 +5,17 @@ from __future__ import annotations
 import logging
 from pathlib import Path
 
-from PySide6.QtCore import Q_ARG, QMetaObject, QPoint, QPropertyAnimation, QThreadPool, QTimer, Qt
+from PySide6.QtCore import (
+    Q_ARG,
+    QMetaObject,
+    QObject,
+    QPoint,
+    QPropertyAnimation,
+    Qt,
+    QThreadPool,
+    QTimer,
+    Signal,
+)
 from PySide6.QtGui import (
     QColor,
     QFont,
@@ -31,6 +41,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from photon.core.fits_loader import read_observation_times
 from photon.core.session import PhotonSession
 from photon.core.settings_manager import get_settings_manager
 from photon.core.star_detector import select_comparison_stars, snap_to_nearest_star
@@ -130,6 +141,32 @@ class _DiagnosticsDialog(QDialog):
                     f.write(self.text_widget.toPlainText())
             except OSError as exc:
                 logger.error("Failed to save log: %s", exc)
+
+
+class _StatusSignals(QObject):
+    message = Signal(str)
+
+
+class _StatusBarHandler(logging.Handler):
+    """Forward every warning and error from ``photon.*`` to the status bar.
+
+    Emitting a Qt signal makes this safe to trigger from worker threads.
+    """
+
+    def __init__(self) -> None:
+        super().__init__(level=logging.WARNING)
+        self.signals = _StatusSignals()
+
+    def emit(self, record: logging.LogRecord) -> None:
+        lines = record.getMessage().strip().splitlines()
+        if not lines:
+            return
+        # Messages carrying a traceback end with the line that names the cause.
+        text = lines[0] if len(lines) == 1 else f"{lines[0]} {lines[-1]}"
+        try:
+            self.signals.message.emit(f"{record.levelname.title()}: {text}")
+        except RuntimeError:
+            pass  # the window has already been destroyed
 
 
 # ── Logo widget ────────────────────────────────────────────────────────────────
@@ -237,6 +274,11 @@ class MainWindow(QMainWindow):
         self._build_layout()
         self._connect_signals()
         self._register_shortcuts()
+
+        self._time_note = ""
+        self._status_handler = _StatusBarHandler()
+        self._status_handler.signals.message.connect(self._bottom.set_status)
+        logging.getLogger("photon").addHandler(self._status_handler)
 
         self._diag_dialog = _DiagnosticsDialog(self)
         self.log_widget = self._diag_dialog.text_widget
@@ -450,6 +492,10 @@ class MainWindow(QMainWindow):
         QShortcut(QKeySequence("Right"),  self).activated.connect(self._next_frame)
         QShortcut(QKeySequence("Space"),  self).activated.connect(self._toggle_play)
         QShortcut(QKeySequence("Ctrl+Q"), self).activated.connect(self.close)
+
+    def closeEvent(self, event: object) -> None:  # type: ignore[override]
+        logging.getLogger("photon").removeHandler(self._status_handler)
+        super().closeEvent(event)  # type: ignore[arg-type]
 
     # ------------------------------------------------------------------
     # Launch animation
@@ -807,7 +853,7 @@ class MainWindow(QMainWindow):
             self._metrics_pane.update_wcs(ra_str, dec_str, scale_str, rot_str)
             self._metrics_pane.set_subtitle(f"ASTAP · WCS loaded  {rot_str}".strip())
         except Exception as exc:
-            logger.debug("MetricsPane WCS update failed: %s", exc)
+            logger.warning("Plate solution could not be displayed: %s", exc)
 
     def _dispatch_catalog_query(self, wcs: object) -> None:
         from photon.workers.catalog_worker import CatalogWorker
@@ -816,7 +862,7 @@ class MainWindow(QMainWindow):
         worker = CatalogWorker(wcs=wcs, radius_arcmin=radius)
         worker.signals.result.connect(self._on_catalog_results)
         worker.signals.error.connect(
-            lambda tb: self._bottom.set_status("Catalog query failed.")
+            lambda tb: logger.warning("Catalog query failed. %s", tb)
         )
         QThreadPool.globalInstance().start(worker)
 
@@ -873,8 +919,8 @@ class MainWindow(QMainWindow):
                         cat_ra.append(float(ra_v))
                         cat_dec.append(float(dec_v))
                     cat_name.append(str(names[i]).strip())
-                except Exception:
-                    pass
+                except Exception as exc:
+                    logger.warning("Skipped a %s catalog entry: %s", cat_key, exc)
 
         if not cat_ra:
             return
@@ -887,7 +933,8 @@ class MainWindow(QMainWindow):
             cat_xs, cat_ys = wcs.world_to_pixel(cat_coords)
             cat_xs = np.asarray(cat_xs, dtype=float)
             cat_ys = np.asarray(cat_ys, dtype=float)
-        except Exception:
+        except Exception as exc:
+            logger.warning("Could not match catalog names to stars: %s", exc)
             return
 
         MATCH_RADIUS_PX = 5.0
@@ -952,12 +999,7 @@ class MainWindow(QMainWindow):
 
         ap_r, ann_in, ann_out = self._star_table.get_aperture_params()
 
-        obs_times = None
-        try:
-            from photon.core.fits_loader import get_observation_times
-            obs_times = get_observation_times(self.session.headers)
-        except Exception:
-            pass
+        obs_times = self._read_times()
 
         worker = PhotometryWorker(
             self.session.image_stack,
@@ -976,6 +1018,20 @@ class MainWindow(QMainWindow):
             lambda: self._star_table.set_running(False)
         )
         QThreadPool.globalInstance().start(worker)
+
+    def _read_times(self) -> object | None:
+        """Return mid-exposure times, or ``None`` after telling the user why not."""
+        self._time_note = ""
+        try:
+            info = read_observation_times(self.session.headers)
+        except ValueError as exc:
+            self._time_note = f"Times unreadable, plotting against frame number: {exc}"
+            logger.warning(self._time_note)
+            return None
+        for message in info.warnings:
+            logger.warning(message)
+        self._time_note = " ".join(info.warnings)
+        return info.times
 
     def _on_phot_worker_done(self, payload: object) -> None:
         logger.info("Photometry worker finished, result received")
@@ -1022,7 +1078,7 @@ class MainWindow(QMainWindow):
 
         if lc is not None:
             try:
-                self._lc_panel.update_light_curve(lc)
+                self._lc_panel.update_light_curve(lc, self._time_note)
                 self._lc_panel.setVisible(True)
             except Exception as exc:
                 logger.error("Light curve update failed: %s", exc)
@@ -1030,7 +1086,8 @@ class MainWindow(QMainWindow):
         self._star_table.set_running(False)
         self._badge_bar.set_stage_complete(2)
         self._badge_bar.set_stage_active(3)
-        self._bottom.set_status(f"Photometry complete — scatter {scatter:.4f} mag")
+        note = f"  —  {self._time_note}" if self._time_note else ""
+        self._bottom.set_status(f"Photometry complete — scatter {scatter:.4f} mag{note}")
 
     def _on_frame_flagged(self, frame_index: int, flagged: bool) -> None:
         import numpy as np

@@ -202,7 +202,11 @@ class BottomBarWidget(QWidget):
         message : str
             Text to display in the status label.
         """
-        self._status_lbl.setText(message)
+        metrics = self._status_lbl.fontMetrics()
+        self._status_lbl.setText(
+            metrics.elidedText(message, Qt.TextElideMode.ElideRight, 620)
+        )
+        self._status_lbl.setToolTip(message)
 
     def show_progress(self, visible: bool) -> None:
         """Fade the progress bar in or out.
