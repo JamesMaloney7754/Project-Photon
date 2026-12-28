@@ -33,6 +33,8 @@ class PhotometryWorker(BaseWorker):
         ``astropy.time.Time`` array for the frames, or ``None``.
     frame_flags : np.ndarray or None
         Boolean exclusion mask, same length as N_frames.
+    unflagged : set[int] or None
+        Frames to keep even though hot pixels spoil them.
     alignment : photon.core.tracking.Alignment or None
         When given, apertures follow the stars from frame to frame.
     reference_frame : int
@@ -52,6 +54,7 @@ class PhotometryWorker(BaseWorker):
         frame_flags: Optional[np.ndarray] = None,
         alignment: Optional[object] = None,
         reference_frame: int = 0,
+        unflagged: Optional[set[int]] = None,
     ) -> None:
         super().__init__()
         self._image_stack      = image_stack
@@ -64,6 +67,7 @@ class PhotometryWorker(BaseWorker):
         self._frame_flags      = frame_flags
         self._alignment        = alignment
         self._reference_frame  = reference_frame
+        self._unflagged        = set(unflagged or ())
 
     def execute(self) -> Any:
         """Run photometry and build a light curve.
@@ -107,5 +111,7 @@ class PhotometryWorker(BaseWorker):
             self._observation_times,
             frame_flags=self._frame_flags,
             frame_reasons=result["frame_reasons"],
+            hot_reasons=result["hot_reasons"],
+            unflagged=self._unflagged,
         )
         return {"photometry": result, "light_curve": table}

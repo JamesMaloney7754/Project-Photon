@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import textwrap
 from pathlib import Path
 from typing import Any, Optional
 
@@ -129,6 +130,13 @@ class LightCurvePanel(GlassPanel):
         self._show_flagged_cb.stateChanged.connect(self._replot)
         self._show_flagged_cb.setStyleSheet(f"color: {Colors.TEXT_SECONDARY}; background-color: transparent;")
         tb.addWidget(self._show_flagged_cb)
+        self._hot_lbl = QLabel("")
+        self._hot_lbl.setStyleSheet(
+            f"color: {Colors.WARNING}; font-size: {Typography.SIZE_SM}px;"
+            f"background-color: transparent;"
+        )
+        self._hot_lbl.setWordWrap(True)
+        tb.addWidget(self._hot_lbl, 1)
         tb.addStretch()
 
         root.addLayout(tb)
@@ -211,16 +219,6 @@ class LightCurvePanel(GlassPanel):
             repeat=False,
         )
 
-        # Update RMS label
-        flags = np.asarray(light_curve["flagged"], dtype=bool)
-        mags = np.asarray(light_curve["mag"], dtype=float)
-        good = ~flags & np.isfinite(mags)
-        if good.sum() > 1:
-            rms = float(np.std(mags[good]))
-            self._rms_lbl.setText(f"RMS: {rms:.4f} mag")
-        else:
-            self._rms_lbl.setText("RMS: —")
-
     def export_csv(self, path: Path) -> None:
         """Write the current light curve to a CSV file.
 
@@ -250,11 +248,11 @@ class LightCurvePanel(GlassPanel):
         if self._light_curve is None:
             return
 
-        import numpy as np
-
         ax = self._ax
         ax.cla()
         self._setup_axes()
+        # cla() removed the old artists.
+        self._sc_good = self._sc_flag = self._hover_annotation = None
 
         lc = self._light_curve
         times, x_label = self._x_axis()
@@ -275,13 +273,24 @@ class LightCurvePanel(GlassPanel):
                 s=20, alpha=0.85, zorder=3, picker=5,
             )
 
-        # Flagged points
-        show_flagged = self._show_flagged_cb.isChecked()
-        if show_flagged and flags.any():
-            self._sc_flag = ax.scatter(
-                times[flags], mags[flags],
-                color="#ef4444",   # Colors.DANGER
-                s=20, alpha=0.5, marker="x", zorder=2, picker=5,
+        # Flagged points: hot-pixel frames are diamonds, others crosses.
+        hot = self._hot_mask()
+        if self._show_flagged_cb.isChecked():
+            if (flags & ~hot).any():
+                self._sc_flag = ax.scatter(
+                    times[flags & ~hot], mags[flags & ~hot],
+                    color=Colors.DANGER, s=20, alpha=0.5, marker="x", zorder=2, picker=5,
+                )
+            if (flags & hot).any():
+                ax.scatter(
+                    times[flags & hot], mags[flags & hot],
+                    color=Colors.WARNING, s=26, marker="D", zorder=2, picker=5,
+                )
+        # A ring marks a hot-pixel frame the user kept.
+        if (good & hot).any():
+            ax.scatter(
+                times[good & hot], mags[good & hot],
+                facecolors="none", edgecolors=Colors.WARNING, s=60, zorder=4,
             )
 
         # Median line
@@ -298,7 +307,28 @@ class LightCurvePanel(GlassPanel):
                 fmt="none", ecolor="#7c3aed", alpha=0.4, capsize=0,
             )
 
+        self._update_labels(good, hot)
         self._mpl_canvas.draw_idle()
+
+    def _hot_mask(self) -> np.ndarray:
+        lc = self._light_curve
+        if "hot_pixel" not in lc.colnames:
+            return np.zeros(len(lc), dtype=bool)
+        return np.array([bool(str(r)) for r in lc["hot_pixel"]])
+
+    def _update_labels(self, good: np.ndarray, hot: np.ndarray) -> None:
+        mags = np.asarray(self._light_curve["mag"], dtype=float)
+        if good.sum() > 1:
+            self._rms_lbl.setText(f"RMS: {float(np.std(mags[good])):.4f} mag")
+        else:
+            self._rms_lbl.setText("RMS: —")
+        if hot.any():
+            self._hot_lbl.setText(
+                f"◆ hot pixels: {int((hot & ~good).sum())} left out, "
+                f"{int((hot & good).sum())} kept. Click a point to change."
+            )
+        else:
+            self._hot_lbl.setText("")
 
     # ------------------------------------------------------------------
     # Event handlers
@@ -311,7 +341,6 @@ class LightCurvePanel(GlassPanel):
         if event.xdata is None or event.ydata is None:
             return
 
-        import numpy as np
         lc = self._light_curve
         times, _ = self._x_axis()
         mags  = np.asarray(lc["mag"], dtype=float)
@@ -327,6 +356,8 @@ class LightCurvePanel(GlassPanel):
             dx = (times - event.xdata) / x_range
             dy = (mags  - event.ydata) / y_range
             dist = np.nan_to_num(np.sqrt(dx**2 + dy**2), nan=np.inf)
+            if not self._show_flagged_cb.isChecked():
+                dist = np.where(flags, np.inf, dist)
             idx = int(np.argmin(dist))
             if dist[idx] > 0.05:
                 return
@@ -334,11 +365,16 @@ class LightCurvePanel(GlassPanel):
             return
 
         # Toggle flag
-        new_flag = not bool(flags[idx])
-        self._light_curve["flagged"][idx] = new_flag
+        self._set_flag(idx, not bool(flags[idx]))
         self._replot()
-        frame_idx = int(lc["frame_index"][idx])
-        self.frame_flagged.emit(frame_idx, new_flag)
+        self.frame_flagged.emit(int(lc["frame_index"][idx]), bool(lc["flagged"][idx]))
+
+    def _set_flag(self, row: int, flagged: bool) -> None:
+        lc = self._light_curve
+        lc["flagged"][row] = flagged
+        if "reason" in lc.colnames:
+            hot = str(lc["hot_pixel"][row]) if "hot_pixel" in lc.colnames else ""
+            lc["reason"][row] = hot or ("flagged by you" if flagged else "")
 
     def _on_hover(self, event: Any) -> None:
         """Show an annotation tooltip on hover."""
@@ -348,7 +384,6 @@ class LightCurvePanel(GlassPanel):
                 self._mpl_canvas.draw_idle()
             return
 
-        import numpy as np
         lc = self._light_curve
         times, _ = self._x_axis()
         mags  = np.asarray(lc["mag"], dtype=float)
@@ -376,6 +411,10 @@ class LightCurvePanel(GlassPanel):
         when = lc["time"][idx]
         clock = f"\n{when.utc.strftime('%H:%M:%S')} UT" if isinstance(when, Time) else ""
         ann_text = f"Frame {frame_no}{clock}\nMag: {mag_val:.4f}"
+        if "reason" in lc.colnames and str(lc["reason"][idx]):
+            state = "Left out" if lc["flagged"][idx] else "Kept"
+            why = textwrap.fill(str(lc["reason"][idx]), 36)
+            ann_text += f"\n{state}: {why}"
         if self._hover_annotation is None:
             self._hover_annotation = ax.annotate(
                 ann_text,
@@ -411,12 +450,16 @@ class LightCurvePanel(GlassPanel):
         self._mpl_canvas.draw_idle()
 
     def _unflag_all(self) -> None:
-        if self._light_curve is None:
+        lc = self._light_curve
+        if lc is None:
             return
-        import numpy as np
-        n = len(self._light_curve)
-        self._light_curve["flagged"] = np.zeros(n, dtype=bool)
+        mags = np.asarray(lc["mag"], dtype=float)
+        rows = np.nonzero(np.asarray(lc["flagged"], dtype=bool) & np.isfinite(mags))[0]
+        for row in rows:
+            self._set_flag(int(row), False)
         self._replot()
+        for row in rows:
+            self.frame_flagged.emit(int(lc["frame_index"][row]), False)
 
     def _on_export(self) -> None:
         from PySide6.QtWidgets import QFileDialog

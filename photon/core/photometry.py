@@ -24,6 +24,8 @@ from photutils.aperture import (
     aperture_photometry,
 )
 
+from photon.core.hot_pixels import hot_pixel_reasons
+
 logger = logging.getLogger(__name__)
 
 
@@ -71,7 +73,9 @@ def run_aperture_photometry(
     dict
         Keys ``target_flux``, ``target_mag``, ``comparison_fluxes``,
         ``differential_mag``, ``snr`` (arrays with ``NaN`` on skipped frames),
-        ``scatter`` (float) and ``frame_reasons`` (list of str).
+        ``scatter`` and ``scatter_all`` (float; without and with the hot-pixel
+        frames), ``frame_reasons`` and ``hot_reasons`` (lists of str).  Frames
+        with a hot-pixel reason are still measured.
 
     Raises
     ------
@@ -103,6 +107,7 @@ def run_aperture_photometry(
     comp_fluxes = np.full((n_frames, n_comp), np.nan)
     clip = SigmaClip(sigma=3.0)
 
+    used = np.zeros((n_frames, 1 + n_comp, 2))
     for i in range(n_frames):
         if reasons[i]:
             continue
@@ -119,6 +124,7 @@ def run_aperture_photometry(
             )
             continue
 
+        used[i] = xy
         frame = image_stack[i].astype(float)
         aperture = CircularAperture(xy, r=aperture_radius)
         annulus = CircularAnnulus(xy, r_in=annulus_inner, r_out=annulus_outer)
@@ -138,7 +144,15 @@ def run_aperture_photometry(
         raise PhotometryError(f"No frame could be measured: {reasons[0]}")
 
     diff_mag = target_mags - np.mean(-2.5 * np.log10(comp_fluxes), axis=1)
-    scatter = float(np.std(diff_mag[usable])) if usable.sum() > 1 else 0.0
+    hot = hot_pixel_reasons(
+        image_stack, used, np.column_stack([target_fluxes, comp_fluxes]),
+        diff_mag, aperture_radius,
+    )
+    clean = usable & np.array([not r for r in hot])
+    scatter_all = float(np.std(diff_mag[usable])) if usable.sum() > 1 else 0.0
+    scatter = float(np.std(diff_mag[clean])) if clean.sum() > 1 else 0.0
+    if any(hot):
+        logger.info("Hot pixels spoil %d of %d frames", sum(map(bool, hot)), n_frames)
     for i, reason in enumerate(reasons):
         if reason:
             logger.info("Frame %d skipped: %s", i, reason)
@@ -149,6 +163,8 @@ def run_aperture_photometry(
         "comparison_fluxes": comp_fluxes,
         "differential_mag": diff_mag,
         "scatter": scatter,
+        "scatter_all": scatter_all,
+        "hot_reasons": hot,
         # Poisson-only estimate, in ADU (the gain is not known).
         "snr": np.sqrt(np.clip(target_fluxes, 0, None)),
         "frame_reasons": reasons,
@@ -160,6 +176,8 @@ def build_light_curve(
     observation_times: object,
     frame_flags: Optional[np.ndarray] = None,
     frame_reasons: Optional[list[str]] = None,
+    hot_reasons: Optional[list[str]] = None,
+    unflagged: Optional[set[int]] = None,
 ) -> object:
     """Assemble photometry results into a light curve Table.
 
@@ -177,11 +195,16 @@ def build_light_curve(
     frame_reasons : list[str] or None
         Why a frame was skipped; stored in the ``reason`` column.  Frames with a
         ``NaN`` magnitude are always marked flagged.
+    hot_reasons : list[str] or None
+        Why hot pixels spoil a frame; such frames start out flagged.
+    unflagged : set[int] or None
+        Frames the user has chosen to keep despite a hot-pixel reason.
 
     Returns
     -------
     astropy.table.Table
-        Columns: ``time``, ``mag``, ``mag_err``, ``flagged``, ``frame_index``, ``reason``.
+        Columns: ``time``, ``mag``, ``mag_err``, ``flagged``, ``frame_index``, ``reason``,
+        ``hot_pixel``.
     """
     import astropy.time
     from astropy.table import Table
@@ -190,7 +213,15 @@ def build_light_curve(
     if frame_flags is None:
         frame_flags = np.zeros(n, dtype=bool)
 
-    flagged = np.asarray(frame_flags, dtype=bool) | ~np.isfinite(differential_mags)
+    hot = list(hot_reasons or [""] * n)
+    keep = unflagged or set()
+    by_user = np.asarray(frame_flags, dtype=bool)
+    auto = np.array([bool(r) and i not in keep for i, r in enumerate(hot)])
+    flagged = by_user | auto | ~np.isfinite(differential_mags)
+    reasons = [
+        skip or hot[i] or ("flagged by you" if by_user[i] else "")
+        for i, skip in enumerate(frame_reasons or [""] * n)
+    ]
     good = ~flagged
     scatter = float(np.std(differential_mags[good])) if good.sum() > 1 else 0.0
     mag_err = np.full(n, scatter if scatter > 0 else 0.001)
@@ -209,7 +240,8 @@ def build_light_curve(
             "mag_err":     mag_err,
             "flagged":     flagged,
             "frame_index": np.arange(n, dtype=int),
-            "reason":      np.array(frame_reasons or [""] * n, dtype=str),
+            "reason":      np.array(reasons, dtype="U160"),
+            "hot_pixel":   np.array(hot, dtype="U160"),
         }
     )
     logger.debug("build_light_curve: %d frames, scatter=%.4f mag", n, scatter)

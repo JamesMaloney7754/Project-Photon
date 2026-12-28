@@ -82,6 +82,7 @@ transit parameters — all within a single PySide6 GUI.
 | `photon/core/photometry.py` | Aperture photometry using `photutils`. |
 | `photon/core/star_detector.py` | FWHM estimation, star detection, comparison candidate filtering. |
 | `photon/core/tracking.py` | Frame-to-frame star matching (`astroalign`), aperture tracking, comparison screening. Never resamples pixels. |
+| `photon/core/hot_pixels.py` | Find hot pixels; say which frames they spoil. Photometry flags those frames, it never discards them. |
 | `photon/core/coordinates.py` | RA/Dec parsing, SIMBAD name lookup, snapping a typed position to a star. |
 | `photon/core/variability.py` | Candidate search: hot-pixel rejection, ensemble photometry, scoring, catalog cross-match. |
 | `photon/core/transit.py` | Transit parameter extraction from detrended light curves. |

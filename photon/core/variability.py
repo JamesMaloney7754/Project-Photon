@@ -37,6 +37,7 @@ from typing import Callable, Optional
 
 import numpy as np
 
+from photon.core.hot_pixels import find_hot_pixels
 from photon.core.tracking import Alignment, recentre
 
 logger = logging.getLogger(__name__)
@@ -99,31 +100,6 @@ class SearchResult:
             if np.hypot(c.x - x, c.y - y) <= radius:
                 return rank
         return None
-
-
-# ── Sensor defects ──────────────────────────────────────────────────────────
-
-
-def find_hot_pixels(stack: np.ndarray, max_frames: int = 60) -> np.ndarray:
-    """``(n, 2)`` x, y of isolated pixels that are bright at a fixed sensor position.
-
-    Uncalibrated frames keep hot pixels, and a star drifting over one looks as
-    if it brightened.  A star core is never flagged, even without drift: its
-    neighbours are bright too.
-    """
-    from scipy.ndimage import maximum_filter, median_filter
-
-    step = max(1, len(stack) // max_frames)
-    excess = np.median(
-        [frame - median_filter(frame, 5) for frame in stack[::step].astype(float)], axis=0
-    )
-    sample = stack[len(stack) // 2].astype(float)
-    noise = 1.4826 * float(np.median(np.abs(sample - np.median(sample)))) or 1.0
-    ring = np.ones((3, 3), dtype=bool)
-    ring[1, 1] = False
-    neighbour = maximum_filter(excess, footprint=ring, mode="nearest")
-    rows, cols = np.nonzero((excess > 10 * noise) & (neighbour < 0.25 * excess))
-    return np.column_stack([cols, rows]).astype(float)
 
 
 # ── Measurement ─────────────────────────────────────────────────────────────

@@ -142,3 +142,27 @@ def test_transit_dip_with_listed_comparisons(data: dict) -> None:
     depth, scatter, _ = _light_curve(data, LISTED_COMPARISONS)
     print(f"\nlisted comparisons: depth {depth:.4f} mag, out-of-transit scatter {scatter:.4f}")
     assert depth > 0
+
+
+def test_hot_pixel_frames_are_a_minority_and_lower_the_scatter(data: dict) -> None:
+    stars = detect_stars(data["stack"][0])
+    candidates = select_comparison_stars(
+        stars, *TARGET, max_stars=200, image_shape=data["stack"].shape[1:],
+        edge_margin_px=20, saturation_fraction=None,
+    )
+    accepted, _ = screen_comparisons(
+        data["stack"], data["alignment"],
+        list(zip(candidates["x_centroid"], candidates["y_centroid"])),
+        saturation=data["saturation"], max_stars=10,
+    )
+    xy, reasons = track_positions(data["stack"], data["alignment"], [TARGET] + accepted)
+    result = run_aperture_photometry(
+        data["stack"], TARGET, accepted, positions=xy, skip_reasons=reasons
+    )
+    count = sum(map(bool, result["hot_reasons"]))
+    print(
+        f"\nhot pixels: {count} frames flagged, scatter "
+        f"{result['scatter_all']:.4f} -> {result['scatter']:.4f} mag"
+    )
+    assert 0 < count < len(data["stack"]) // 2
+    assert result["scatter"] < result["scatter_all"]

@@ -182,6 +182,13 @@ class _StatusBarHandler(logging.Handler):
             pass  # the window has already been destroyed
 
 
+def _unflagged_scatter(light_curve: object) -> float:
+    """Standard deviation of the magnitudes that are not flagged."""
+    mags = np.asarray(light_curve["mag"], dtype=float)
+    good = ~np.asarray(light_curve["flagged"], dtype=bool) & np.isfinite(mags)
+    return float(np.std(mags[good])) if good.sum() > 1 else 0.0
+
+
 def _first_finite(values: object) -> float | None:
     """First finite element of *values*, or ``None``."""
     if values is None:
@@ -300,6 +307,7 @@ class MainWindow(QMainWindow):
         self._register_shortcuts()
 
         self._time_note = ""
+        self._metric_strings = ("—", "—")
         self._status_handler = _StatusBarHandler()
         self._status_handler.signals.message.connect(self._bottom.set_status)
         logging.getLogger("photon").addHandler(self._status_handler)
@@ -1423,6 +1431,12 @@ class MainWindow(QMainWindow):
 
         obs_times = self._read_times()
 
+        # Keeping a hot-pixel frame was a judgement about these particular stars.
+        stars = (tuple(self.session.target_xy), tuple(map(tuple, self.session.comparison_xys)))
+        if stars != self.session.unflagged_for:
+            self.session.unflagged_frames.clear()
+            self.session.unflagged_for = stars
+
         worker = PhotometryWorker(
             self.session.image_stack,
             self.session.target_xy,
@@ -1434,6 +1448,7 @@ class MainWindow(QMainWindow):
             frame_flags=self.session.frame_flags,
             alignment=self.session.alignment,
             reference_frame=self.session.reference_frame,
+            unflagged=self.session.unflagged_frames,
         )
         worker.signals.result.connect(self._on_phot_worker_done)
         worker.signals.error.connect(self._on_phot_error)
@@ -1492,7 +1507,10 @@ class MainWindow(QMainWindow):
             mag_val = _first_finite(mag_arr)
             mag_str = f"{mag_val:.4f}" if mag_val is not None else "—"
 
+            if lc is not None:
+                scatter = _unflagged_scatter(lc)
             scatter_str = f"{scatter:.4f}"
+            self._metric_strings = (flux_str, mag_str)
             self._metrics_pane.update_photometry(flux_str, mag_str, scatter_str)
         except Exception as exc:
             logger.error("MetricsPane photometry update failed: %s", exc)
@@ -1513,6 +1531,11 @@ class MainWindow(QMainWindow):
         skipped = [(i, r) for i, r in enumerate(reasons) if r]
         if skipped:
             note = f"  —  skipped {len(skipped)} frame(s), first: #{skipped[0][0]} {skipped[0][1]}" + note
+        hot = 0
+        if lc is not None and "hot_pixel" in lc.colnames:
+            hot = sum(bool(str(r)) and bool(f) for r, f in zip(lc["hot_pixel"], lc["flagged"]))
+        if hot:
+            note = f"  —  {hot} frame(s) flagged for hot pixels (click a point to unflag)" + note
         self._bottom.set_status(f"Photometry complete — scatter {scatter:.4f} mag{note}")
 
     def _on_frame_flagged(self, frame_index: int, flagged: bool) -> None:
@@ -1524,3 +1547,16 @@ class MainWindow(QMainWindow):
             self.session.frame_flags = np.zeros(n, dtype=bool)
         if 0 <= frame_index < n:
             self.session.frame_flags[frame_index] = flagged
+        if flagged:
+            self.session.unflagged_frames.discard(frame_index)
+        else:
+            self.session.unflagged_frames.add(frame_index)
+        lc = self.session.light_curve
+        if lc is None:
+            return
+        scatter = _unflagged_scatter(lc)
+        self._metrics_pane.update_photometry(*self._metric_strings, f"{scatter:.4f}")
+        self._bottom.set_status(
+            f"Frame {frame_index} {'flagged' if flagged else 'unflagged'} — "
+            f"scatter {scatter:.4f} mag"
+        )

@@ -72,6 +72,9 @@ class PhotonSession:
 
     # Per-frame exclusion flags (True = bad frame)
     frame_flags: Optional[np.ndarray] = None
+    # Hot-pixel frames the user chose to keep, and the stars that choice was made for
+    unflagged_frames: set = field(default_factory=set)
+    unflagged_for: Optional[tuple] = None
 
     # ------------------------------------------------------------------
     # Convenience helpers
@@ -93,6 +96,8 @@ class PhotonSession:
         self.comparison_star_rows.clear()
         self.photometry_result = None
         self.frame_flags = None
+        self.unflagged_frames.clear()
+        self.unflagged_for = None
         self.alignment = None
         self.reference_frame = 0
         self.wcs_frame = 0
